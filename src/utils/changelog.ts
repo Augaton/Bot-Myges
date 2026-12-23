@@ -9,42 +9,31 @@ export function buildChangelogEmbed(client: Client): EmbedBuilder {
     // Annonce publique : le lien du panel n'y figure que s'il a été renseigné.
     const panelLink = panelPublicUrl();
     return new EmbedBuilder()
-        .setTitle(`🚀 Mise à jour ${BOT_VERSION} - "Moins de commandes, un panel plus complet"`)
-        .setDescription('Le bot garde l\'essentiel, le panel prend le reste : campus en couleur, agenda en grille sur téléphone, aperçu des documents.')
+        .setTitle(`🚀 Mise à jour ${BOT_VERSION} - "Un panel plus clair et plus sobre"`)
+        .setDescription('Le panel change de look : un accueil qui montre tout de suite ce qui compte, une navigation plus claire et une recherche pour aller droit au but.')
         .setColor(0x5865f2)
         .setThumbnail(client.user?.displayAvatarURL() || null)
         .addFields(
             {
-                name: '🧹 8 commandes au lieu de 21',
+                name: '🏠 Un nouvel accueil',
                 value:
-                    '• `/login`, `/logout`, `/panel`, `/agenda`, `/notes`, `/alertes`, `/campus` et `/help`.\n' +
-                    '• Absences, projets, documents, profil, professeurs, trombinoscope et actualités sont dans le panel.',
+                    '• Le cours en cours ou le prochain, avec le temps qu\'il reste.\n' +
+                    '• Ta journée en frise, tes échéances et les cinq prochains jours.\n' +
+                    '• Quatre chiffres : ta moyenne, tes absences non justifiées, tes projets en cours et tes cours à venir.\n' +
+                    '• Un onglet resté ouvert se remet à l\'heure quand tu y reviens.',
             },
             {
-                name: '🔀 Ce qui a bougé',
+                name: '🧭 Navigation',
                 value:
-                    '• Le prochain cours s\'affiche en tête de `/agenda`.\n' +
-                    '• Ton lien d\'abonnement calendrier : bouton dans `/panel`.\n' +
-                    '• L\'état de MyGES et les nouveautés : dans `/help`.',
+                    '• Sur ordinateur, un menu à gauche rangé par thème ; sur téléphone, une barre en bas et un menu « Plus ».\n' +
+                    '• « Aller à… » (Ctrl K ou `/`) trouve une page, un cours, un rendu, une note ou un document en tapant quelques lettres.',
             },
             {
-                name: '🧭 Tableau de bord',
+                name: '🎨 Un style plus sobre',
                 value:
-                    '• Un message à boutons, publié par les administrateurs avec `/config` : se connecter, agenda, notes, panel, alertes… sans taper de commande.\n' +
-                    '• Les réponses restent visibles par toi seul.',
-            },
-            {
-                name: '🗓️ Agenda du panel',
-                value:
-                    '• Une couleur par campus, avec son adresse et l\'itinéraire dans la fiche du cours.\n' +
-                    '• Sur téléphone, la semaine s\'affiche en grille, comme sur ordinateur.',
-            },
-            {
-                name: '📚 Notes, projets et documents',
-                value:
-                    '• Notes : ta moyenne, les matières sous 10 et toutes tes moyennes d\'un coup d\'œil.\n' +
-                    '• Projets : un rappel si tu n\'as pas de groupe, les échéances des 30 prochains jours.\n' +
-                    '• Documents : les nouveautés en tête, et un aperçu sans télécharger.',
+                    '• Le même style partout : agenda, notes, projets, absences, documents, annuaire, profil et connexion.\n' +
+                    '• Plus compact sur ordinateur, avec de grandes zones à toucher sur téléphone.\n' +
+                    '• Thèmes clair et sombre, contrastes vérifiés.',
             },
             {
                 name: '🌐 Le panel étudiant',
@@ -54,15 +43,8 @@ export function buildChangelogEmbed(client: Client): EmbedBuilder {
                     (panelLink ? `\n• Accès : ${panelLink}` : ''),
             },
             {
-                name: '🔔 Alertes en MP',
-                value:
-                    '• Un bouton sous chaque alerte de note ou d\'agenda ouvre directement `/notes` ou `/agenda`.\n' +
-                    '• Une alerte bloquée par une panne de Discord repart au passage suivant, au lieu d\'être perdue.\n' +
-                    '• Mot de passe MyGES changé ? Refais `/login` : après 30 jours de refus, tes données sont supprimées.',
-            },
-            {
                 name: '✅ Aucune action requise',
-                value: '• Ton abonnement calendrier et tes alertes restent tels quels.',
+                value: '• Tes alertes, ton abonnement calendrier et ta connexion restent tels quels.',
             }
         )
         .setFooter({ text: "Merci d'utiliser MyGes Bot ! 🎓" })

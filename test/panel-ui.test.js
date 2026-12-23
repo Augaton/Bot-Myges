@@ -45,7 +45,13 @@ class El {
         }
         return found;
     }
-    querySelector(selector) { return this.all((e) => selector === '[role="alert"]' && e.attrs.role === 'alert')[0] ?? null; }
+    get parentNode() { return this.parent; }
+    contains(other) {
+        for (let node = other; node; node = node.parent) if (node === this) return true;
+        return false;
+    }
+    // Deux formes suffisent : [role="alert"] et un nom de balise.
+    querySelector(selector) { return this.all((e) => (selector === '[role="alert"]' ? e.attrs.role === 'alert' : e.tag === selector))[0] ?? null; }
 }
 
 let port;
@@ -61,7 +67,7 @@ test.before(() => new Promise((resolve) => {
 test.after(() => server.close());
 
 /** Navigateur minimal : cookie gardé d'une requête à l'autre, comme le ferait le vrai. */
-function browser({ storage, cookie: startCookie = '', hash = '' } = {}) {
+function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {}) {
     let cookie = startCookie;
     let rawCookie = '';
     const blobs = [];
@@ -97,10 +103,12 @@ function browser({ storage, cookie: startCookie = '', hash = '' } = {}) {
     const root = new El('div');
     const copied = [];
     const windowListeners = {};
+    const documentListeners = {};
+    const fakeDocument = { getElementById: () => root, createElement: (tag) => new El(tag), createElementNS: (_, tag) => new El(tag), title: '', visibilityState: 'visible', addEventListener: (type, fn) => { documentListeners[type] = fn; } };
     const location = { hash, pathname: '/' };
     const fakeWindow = { addEventListener: (type, fn) => { windowListeners[type] = fn; }, scrollTo(x, y) { this.lastScroll = y; }, scrollY: 0 };
     const context = vm.createContext({
-        document: { getElementById: () => root, createElement: (tag) => new El(tag), title: '' },
+        document: fakeDocument,
         window: fakeWindow,
         location,
         history: { replaceState() { location.hash = ''; } },
@@ -114,6 +122,7 @@ function browser({ storage, cookie: startCookie = '', hash = '' } = {}) {
         Blob,
         TextDecoder,
     });
+    if (clock) vm.runInContext(`Date.now = () => ${clock}`, context); // l'heure vue par le panel
     vm.runInContext(source, context);
 
     const settle = async () => {
@@ -127,6 +136,8 @@ function browser({ storage, cookie: startCookie = '', hash = '' } = {}) {
         copied,
         requests,
         windowListeners,
+        documentListeners,
+        setClock: (time) => vm.runInContext(`Date.now = () => ${time}`, context),
         failNext: (status, html) => { failure = { status, html }; },
         lastCookie: () => rawCookie,
         cookieValue: () => cookie,
@@ -723,9 +734,15 @@ test('annuaire et profil : listes, recherche, e-mail d\'intervenant, export de l
 
 test('agenda au mois : cours par jour, jour choisi ouvert en semaine, mois suivant', async (t) => {
     t.mock.method(console, 'log', () => {});
+    // Un lundi à venir, ni le 1er ni en fin de mois : le test ne dépend pas de la date du jour.
+    const parisDay = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Paris' });
+    let monday = new Date(`${parisDay.format(Date.now() + 10 * 24 * H)}T08:00:00Z`);
+    while (monday.getUTCDay() !== 1 || monday.getUTCDate() < 8 || monday.getUTCDate() > 28) monday = new Date(monday.getTime() + 24 * H);
+    const first = monday.getTime();
+    const dayName = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Europe/Paris' }).format(first);
+    const dateOnly = dayName.replace(/^lundi /, '');
     mygesMock([['/agenda', (url) => {
         const start = Number(new URL(url).searchParams.get('start'));
-        const first = Date.parse('2026-11-23T09:00:00+01:00');
         return json(200, { result: start <= first && Number(new URL(url).searchParams.get('end')) >= first ? [
             { reservation_id: 1, name: 'Réseaux', type: 'Cours', start_date: first, end_date: first + H, rooms: [] },
             { reservation_id: 2, name: 'Partiel', type: 'Examen', start_date: first + 2 * H, end_date: first + 3 * H, rooms: [] },
@@ -738,13 +755,13 @@ test('agenda au mois : cours par jour, jour choisi ouvert en semaine, mois suiva
     await page.root.all((e) => e.className === 'tab' && e.textContent === 'Mois')[0].click();
     await page.settle();
 
-    const day = () => page.root.all((e) => e.attrs['aria-label']?.startsWith('lundi 23 novembre'))[0];
+    const day = () => page.root.all((e) => e.attrs['aria-label']?.startsWith(dayName))[0];
     let safety = 0;
     while (!day() && safety++ < 24) {
         await page.button('Suivant').click();
         await page.settle();
     }
-    assert.ok(day(), 'le 23 novembre est affiché');
+    assert.ok(day(), `${dateOnly} est affiché`);
     assert.match(day().attrs['aria-label'], /2 cours/);
     assert.match(day().textContent, /2 cours/);
     assert.match(day().textContent, /Examen/);
@@ -753,7 +770,7 @@ test('agenda au mois : cours par jour, jour choisi ouvert en semaine, mois suiva
 
     await day().click();
     await page.settle();
-    assert.match(page.text(), /Semaine du 23 novembre/);
+    assert.ok(page.text().includes(`Semaine du ${dateOnly}`), 'la semaine du jour choisi s\'ouvre');
     assert.match(page.text(), /Réseaux/);
 });
 
@@ -1007,9 +1024,298 @@ test('accueil : cours en cours avec son heure de fin, et prochain examen mis en 
     const page = browser();
     await page.settle();
     await page.signIn('examen', 'bon');
-    assert.match(page.text(), /Cours en cours/);
-    assert.match(page.text(), /Jusqu'à \d{2}:\d{2}/);
-    assert.match(page.text(), /Prochain examen : .*dans \d+ jours/);
+    assert.match(page.text(), /Cours en cours, jusqu'à \d{2}:\d{2}/);
+    assert.match(page.text(), /Reste 1 h/);
+    assert.match(page.text(), /Échéances/);
+    assert.match(page.text(), /Anglais\s+Examen · \d{2}:\d{2}.*Dans \d+ jours/);
+});
+
+/** Aujourd'hui à h:mm, heure de Paris (TZ du test), ou un autre jour avec `days`. */
+const todayAt = (hour, minute = 0, days = 0) => {
+    const d = new Date();
+    d.setDate(d.getDate() + days);
+    d.setHours(hour, minute, 0, 0);
+    return d.getTime();
+};
+
+test('accueil : le cours à la une et la phrase du jour suivent l\'heure', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const slot = (id, name, from, to, extra = {}) => ({ ...course(id, 0, name), start_date: todayAt(...from), end_date: todayAt(...to), ...extra });
+    mygesMock([
+        ['/agenda', () => json(200, { result: [
+            slot(1, 'T1 - Architecture', [9], [12, 15]),
+            slot(2, 'T1 - Anglais', [13, 30], [15]),
+            slot(3, 'T1 - Projet suivi', [15, 15], [17, 30]),
+            slot(4, 'T1 - Droit', [9], [11], { type: 'Examen', start_date: todayAt(9, 0, 1), end_date: todayAt(11, 0, 1) }),
+        ] })],
+        ['/projects', () => json(200, { result: [{ project_id: 1, name: 'Projet Web', steps: [{ psp_id: 1, psp_limit_date: Date.now() + 48 * H, psp_type: 'Rendu' }] }] })],
+    ]);
+    const cases = [
+        [[7, 45], /Prochain cours, dans 1 h 15 min/, /3 cours aujourd'hui, le premier à 09:00, examen demain, rendu dans 2 jours\./],
+        [[10, 40], /Cours en cours, jusqu'à 12:15.*Reste 1 h 35 min.*Ensuite : Anglais à 13:30, après 1 h 15 min de pause/, /^.*3 cours aujourd'hui, examen demain/],
+        [[12, 40], /Pause, prochain cours dans 50 min/, /Encore 2 cours aujourd'hui, examen demain/],
+        [[18, 5], /Journée terminée\. Prochain cours, demain.*Examen/, /Journée terminée, examen demain, rendu dans 2 jours\./],
+    ];
+    for (const [i, [clock, hero, summary]] of cases.entries()) {
+        const page = browser({ clock: todayAt(...clock) });
+        await page.settle();
+        await page.signIn(`heure${i}`, 'bon');
+        assert.match(page.text(), hero, `à ${clock.join(':')}`);
+        assert.match(page.text(), summary, `à ${clock.join(':')}`);
+    }
+
+    const live = browser({ clock: todayAt(10, 40) });
+    await live.settle();
+    await live.signIn('frise', 'bon');
+    const flow = live.root.all((e) => e.className === 'flow')[0];
+    assert.match(flow.textContent, /Pause, 1 h 15 min/);
+    assert.match(flow.textContent, /Pause, 15 min/);
+    assert.strictEqual(flow.all((e) => e.className.startsWith('flow-item live')).length, 1, 'un seul cours repéré en cours');
+    const bar = live.root.all((e) => e.className === 'pbar')[0];
+    assert.ok(Math.abs(bar.style.vars['--value'] - 100 / 195) < 0.001, 'avancement : 1 h 40 sur 3 h 15');
+});
+
+test('accueil : échéances, jours à venir et lien vers la bonne semaine de l\'agenda', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock([['/agenda', () => json(200, { result: [{ ...course(1, 0, 'T1 - Droit'), type: 'Examen', start_date: todayAt(9, 0, 1), end_date: todayAt(11, 0, 1) }] })]]);
+    const page = browser({ clock: todayAt(10, 40) });
+    await page.settle();
+    await page.signIn('jours', 'bon');
+    const due = page.root.all((e) => e.className === 'rows dues')[0];
+    assert.match(due.textContent, /Droit\s+Examen · 09:00.*Demain/);
+    assert.match(due.textContent, /Projet Web/, 'les rendus sont dans la même liste');
+    assert.ok(page.root.all((e) => e.className === 'flag exam').length === 1, 'le jour de l\'examen est marqué');
+
+    // Un appui sur un jour ouvre la semaine de ce jour : demain porte l'examen, il est donc toujours là.
+    const tomorrow = new Date(todayAt(12, 0, 1)).toLocaleDateString('sv-SE');
+    await page.root.all((e) => e.className === 'ahead-day')[0].click();
+    await page.go('agenda');
+    assert.ok(page.requests.includes(`/api/agenda?week=${tomorrow}`), 'agenda ouvert sur la semaine de demain');
+});
+
+test('aller à : Ctrl K, filtre sans accents, flèches, Entrée', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock();
+    const page = browser();
+    await page.settle();
+    await page.signIn('palette', 'bon');
+    const dialog = () => page.root.all((e) => e.tag === 'dialog')[0];
+    const options = () => page.root.all((e) => e.attrs.role === 'option').map((e) => e.textContent.replace(/\s+/g, ' ').trim());
+
+    let prevented = false;
+    page.windowListeners.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() { prevented = true; } });
+    assert.ok(prevented && dialog(), 'Ctrl K ouvre la fenêtre');
+    assert.strictEqual(options().length, 10, 'sans saisie : les dix pages');
+    const input = page.root.all((e) => e.attrs.role === 'combobox')[0];
+    assert.ok(input.focused, 'le champ a le focus');
+
+    input.value = 'ECOLE nation';
+    await input.fire('input');
+    assert.deepStrictEqual(options(), [], 'aucune page ne contient tous les mots');
+    assert.match(dialog().textContent, /Rien ne correspond/);
+
+    input.value = 'Evenement';
+    await input.fire('input');
+    assert.deepStrictEqual(options(), ['Événements']);
+
+    input.value = 'pro';
+    await input.fire('input');
+    assert.deepStrictEqual(options().slice(0, 2), ['Projets', 'Mon profil']);
+    await input.fire('keydown', { key: 'ArrowDown' });
+    assert.strictEqual(input.getAttribute('aria-activedescendant'), 'palette-option-1');
+    await input.fire('keydown', { key: 'Enter' });
+    assert.strictEqual(page.context.location.hash, '#profil');
+    assert.strictEqual(dialog(), undefined, 'fenêtre fermée');
+
+    // Pas de deuxième fenêtre par-dessus une autre, ni dans un champ de saisie.
+    page.windowListeners.keydown({ key: '/', target: { tagName: 'INPUT' }, preventDefault() { assert.fail('dans un champ'); } });
+    page.windowListeners.keydown({ key: '/', target: {}, preventDefault() {} });
+    assert.ok(dialog(), '« / » ouvre aussi la fenêtre');
+});
+
+test('aller à : une seule fenêtre, bouton Fermer, résultats annoncés, rendus de l\'accueil', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock([['/projects', () => json(200, { result: [{ project_id: 7, name: 'Projet Web', steps: [{ psp_id: 1, psp_limit_date: Date.now() + 48 * H, psp_type: 'Rendu' }] }] })]]);
+    const page = browser();
+    await page.settle();
+    await page.signIn('palette2', 'bon');
+    await page.settle();
+    const dialogs = () => page.root.all((e) => e.tag === 'dialog');
+    const status = () => page.root.all((e) => e.attrs.role === 'status')[0].textContent;
+    const key = (extra = {}) => {
+        let prevented = false;
+        page.windowListeners.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() { prevented = true; }, ...extra });
+        return prevented;
+    };
+
+    assert.ok(key(), 'Ctrl K ouvre la fenêtre');
+    assert.strictEqual(dialogs().length, 1);
+    assert.ok(key(), 'déjà ouverte : le raccourci reste à nous, pas à la recherche du navigateur');
+    assert.strictEqual(dialogs().length, 1, 'pas de deuxième fenêtre');
+    assert.deepStrictEqual(page.root.all((e) => e.attrs.role === 'group').map((e) => e.attrs['aria-label']), ['Pages']);
+
+    await page.settle(); // l'accueil est chargé : ses rendus deviennent cherchables
+    const input = page.root.all((e) => e.attrs.role === 'combobox')[0];
+    input.value = 'projet web';
+    await input.fire('input');
+    const found = page.root.all((e) => e.attrs.role === 'option').map((e) => e.textContent.replace(/\s+/g, ' ').trim());
+    assert.ok(found.some((text) => /^Projet Web/.test(text)), 'le rendu de l\'accueil est trouvé');
+    assert.deepStrictEqual(page.root.all((e) => e.attrs.role === 'group').map((e) => e.attrs['aria-label']), ['Rendus']);
+    assert.match(status(), /^\d+ résultats?$/);
+
+    input.value = 'zzz';
+    await input.fire('input');
+    assert.strictEqual(status(), 'Aucun résultat');
+    assert.strictEqual(input.getAttribute('aria-expanded'), 'false');
+
+    await page.button('Fermer').click();
+    assert.strictEqual(dialogs().length, 0, 'le bouton Fermer ferme la fenêtre');
+});
+
+test('aller à : matières et fichiers, les documents ne sont demandés qu\'à la première saisie', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock([['/news', () => json(200, { result: { content: [{ ne_id: 1, title: 'Maintenance des réseaux', summary: 'Coupure', date: now - H }] } })]]);
+    const page = browser();
+    await page.settle();
+    await page.signIn('palette3', 'bon');
+    await page.settle();
+    const seen = (prefix) => page.requests.filter((url) => url.startsWith(prefix)).length;
+    const dialogs = (className) => page.root.all((e) => e.tag === 'dialog' && e.className.startsWith(className));
+    const labelled = () => page.root.all((e) => e.attrs.role === 'group').map((group) => [group.attrs['aria-label'], group.all((e) => e.attrs.role === 'option').map((e) => e.all((c) => c.className === 'line name')[0].textContent)]);
+
+    page.windowListeners.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() {} });
+    await page.settle();
+    assert.strictEqual(seen('/api/notes'), 1, 'les notes sont chargées à l\'ouverture');
+    assert.strictEqual(seen('/api/documents'), 0, 'les documents attendent la première saisie');
+
+    const input = page.root.all((e) => e.attrs.role === 'combobox')[0];
+    input.value = 'reseaux';
+    await input.fire('input');
+    await page.settle();
+    assert.ok(seen('/api/documents') >= 2, 'liste des dossiers, puis le contenu de chacun');
+    // Un cours et une actualité de l'accueil, la matière et le fichier : rangés par famille, pas par arrivée.
+    assert.deepStrictEqual(labelled().map(([name]) => name), ['Cours', 'Notes', 'Documents', 'Actualités']);
+    assert.match(page.text(), /Semestre 1 · 13,25 \/ 20/, 'semestre et moyenne servent de repères');
+
+    input.value = 'cours 1';
+    await input.fire('input');
+    assert.deepStrictEqual(labelled().find(([name]) => name === 'Documents'), ['Documents', ['Cours 1']]);
+    const before = seen('/api/documents');
+    input.value = 'cours';
+    await input.fire('input');
+    assert.strictEqual(seen('/api/documents'), before, 'une deuxième saisie ne redemande rien');
+
+    input.value = 'cours 1';
+    await input.fire('input');
+    await input.fire('keydown', { key: 'Enter' });
+    const viewer = dialogs('viewer')[0];
+    assert.ok(viewer, 'la visionneuse s\'ouvre sur le fichier');
+    assert.match(viewer.textContent, /Cours 1/);
+    assert.strictEqual(dialogs('sheet palette').length, 0, 'la fenêtre de recherche est fermée');
+
+    // Une matière s'ouvre dans sa fiche.
+    page.windowListeners.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() {} });
+    await dialogs('viewer')[0].close();
+    page.windowListeners.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() {} });
+    await page.settle();
+    const field = page.root.all((e) => e.attrs.role === 'combobox')[0];
+    field.value = 'reseaux';
+    await field.fire('input');
+    const subject = page.root.all((e) => e.attrs.role === 'option' && e.textContent.includes('Semestre 1'))[0];
+    await subject.click();
+    assert.match(dialogs('sheet')[0].textContent, /Moyenne\s+13,25/);
+});
+
+test('navigation : Échap rend le focus à Plus, Tab hors du menu le ferme, la page courante est annoncée', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock();
+    const page = browser();
+    await page.settle();
+    await page.signIn('menu', 'bon');
+    const plus = page.root.all((e) => e.className === 'plus')[0];
+    const menu = page.byId('plus-menu');
+    const link = menu.all((e) => e.tag === 'a')[0];
+    const escape = (target) => page.windowListeners.keydown({ key: 'Escape', target, preventDefault() {} });
+    const opened = () => plus.getAttribute('aria-expanded') === 'true';
+
+    await plus.click();
+    assert.ok(opened());
+    plus.focused = false;
+    escape(link);
+    assert.ok(!opened() && plus.focused, 'le focus qui était dans le menu revient au bouton');
+
+    await plus.click();
+    plus.focused = false;
+    escape({});
+    assert.ok(!opened() && !plus.focused, 'focus ailleurs : Échap ne le déplace pas');
+
+    await plus.click();
+    await menu.fire('focusout', { relatedTarget: link });
+    assert.ok(opened(), 'le focus reste dans le menu');
+    await menu.fire('focusout', { relatedTarget: page.byId('contenu') });
+    assert.ok(!opened(), 'le focus part vers le contenu : le menu se ferme');
+
+    await page.go('absences');
+    assert.strictEqual(plus.getAttribute('aria-current'), 'true', 'la page courante est dans Plus');
+    await page.go('agenda');
+    assert.strictEqual(plus.getAttribute('aria-current'), null);
+});
+
+test('accueil : agenda en panne, pas de « Sans cours » mensonger ; la phrase du jour commence par une majuscule', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    mygesMock([
+        ['/agenda', () => json(404, {})],
+        ['/projects', () => json(200, { result: [{ project_id: 1, name: 'Projet Web', steps: [{ psp_id: 1, psp_limit_date: Date.now() + 30 * H, psp_type: 'Rendu' }] }] })],
+    ]);
+    const page = browser();
+    await page.settle();
+    await page.signIn('panne2', 'bon');
+    assert.match(page.text(), /cours sont indisponibles/);
+    assert.doesNotMatch(page.text(), /Sans cours/);
+    assert.doesNotMatch(page.text(), /Prochains jours/);
+    assert.match(page.root.all((e) => e.className === 'day-summary')[0].textContent, /^Rendu /);
+});
+
+test('accueil : un onglet laissé ouvert se remet à l\'heure à son retour', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const slot = (from, to) => ({ ...course(1, 0, 'T1 - Architecture'), start_date: todayAt(...from), end_date: todayAt(...to) });
+    mygesMock([['/agenda', () => json(200, { result: [slot([9], [12, 15])] })]]);
+    const page = browser({ clock: todayAt(7, 45) });
+    await page.settle();
+    await page.signIn('veille', 'bon');
+    assert.match(page.text(), /Prochain cours, dans 1 h 15 min/);
+
+    page.setClock(todayAt(7, 45) + 30_000);
+    await page.documentListeners.visibilitychange();
+    await page.settle();
+    assert.match(page.text(), /dans 1 h 15 min/, 'moins d\'une minute : rien n\'est redessiné');
+
+    page.setClock(todayAt(10, 40));
+    await page.documentListeners.visibilitychange();
+    await page.settle();
+    assert.match(page.text(), /Cours en cours, jusqu'à 12:15/, 'trois heures plus tard : l\'accueil est à jour');
+
+    page.setClock(todayAt(10, 40) + 5 * 60_000);
+    page.context.document.visibilityState = 'hidden';
+    await page.documentListeners.visibilitychange();
+    assert.doesNotMatch(page.text(), /Reste 1 h 30 min/, 'onglet masqué : rien à redessiner');
+});
+
+test('navigation : une icône par entrée, trois groupes, déconnexion en bas du menu', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock();
+    const page = browser();
+    await page.settle();
+    await page.signIn('nav', 'bon');
+    const nav = page.root.all((e) => e.tag === 'nav')[0];
+    const links = nav.all((e) => e.tag === 'a');
+    assert.strictEqual(links.length, 9);
+    assert.ok(links.every((a) => a.all((e) => e.tag === 'svg' && e.attrs['aria-hidden'] === 'true').length === 1), 'une icône décorative par lien');
+    assert.deepStrictEqual(nav.all((e) => e.className === 'group').map((e) => e.textContent), ['Principal', 'Suivi', 'École']);
+    const logout = nav.all((e) => e.tag === 'button' && e.className === 'logout')[0];
+    assert.match(logout.textContent, /Déconnexion/);
+    assert.ok(page.button('Aller à'), 'bouton de recherche dans l\'en-tête');
 });
 
 test('déconnexion ratée : la session reste affichée, avec un message, et un nouvel essai aboutit', async (t) => {

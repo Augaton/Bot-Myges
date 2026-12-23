@@ -32,6 +32,38 @@ function h(tag, props = {}, ...children) {
   return el;
 }
 
+// Icônes de la navigation : tracés de 2 px sur une grille de 24, dessinés ici (aucune
+// bibliothèque). Elles sont décoratives : le nom est toujours écrit à côté.
+const ICONS = {
+  home: 'M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10',
+  calendar: 'M5 5h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2zM3 10h18M8 3v4M16 3v4',
+  notes: 'M5 21V11M12 21V4M19 21v-7',
+  flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
+  absences: 'M15 20v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7M17 8l5 5M22 8l-5 5',
+  docs: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z',
+  news: 'M4 4h13a1 1 0 011 1v15a1 1 0 01-1 1H6a2 2 0 01-2-2zM18 9h2a1 1 0 011 1v8a2 2 0 01-2 2M8 8h6M8 12h6M8 16h4',
+  star: 'M12 3l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.3 6.8 19l1-5.8L3.6 9.1l5.8-.8z',
+  users: 'M16 20v-1a4 4 0 00-4-4H6a4 4 0 00-4 4v1M9 11a4 4 0 100-8 4 4 0 000 8M22 20v-1a4 4 0 00-3-3.9M16 3.1a4 4 0 010 7.8',
+  user: 'M20 21v-1a5 5 0 00-5-5H9a5 5 0 00-5 5v1M12 11a4 4 0 100-8 4 4 0 000 8',
+  grid: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
+  search: 'M11 19a8 8 0 100-16 8 8 0 000 16M21 21l-4.3-4.3',
+  logout: 'M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9',
+  alert: 'M12 3l10 18H2zM12 10v5M12 18h.01',
+};
+
+/** Icône en SVG, construite nœud par nœud : le CSP du panel interdit le style en ligne. */
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('class', 'ic');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', ICONS[name]);
+  svg.append(path);
+  return svg;
+}
+
 class ApiError extends Error {
   constructor(status, message) {
     super(message);
@@ -158,21 +190,23 @@ function showLogin(message = '') {
 // --- Cadre ---
 
 const VIEWS = {
-  accueil: { label: 'Accueil', render: homeView },
-  agenda: { label: 'Agenda', render: agendaView },
-  notes: { label: 'Notes', render: notesView },
-  absences: { label: 'Absences', render: absencesView },
-  projets: { label: 'Projets', render: projectsView },
-  documents: { label: 'Documents', render: documentsView },
-  actualites: { label: 'Actualités', render: newsView },
-  annuaire: { label: 'Annuaire', render: directoryView },
-  evenements: { label: 'Événements', render: eventsScreen },
+  accueil: { label: 'Accueil', icon: 'home', render: homeView },
+  agenda: { label: 'Agenda', icon: 'calendar', render: agendaView },
+  notes: { label: 'Notes', icon: 'notes', render: notesView },
+  absences: { label: 'Absences', icon: 'absences', render: absencesView },
+  projets: { label: 'Projets', icon: 'flag', render: projectsView },
+  documents: { label: 'Documents', icon: 'docs', render: documentsView },
+  actualites: { label: 'Actualités', icon: 'news', render: newsView },
+  annuaire: { label: 'Annuaire', icon: 'users', render: directoryView },
+  evenements: { label: 'Événements', icon: 'star', render: eventsScreen },
   projet: { label: 'Projet', render: projectView, parent: 'projets' },
-  profil: { label: 'Mon profil', render: profileView, parent: 'accueil' },
+  profil: { label: 'Mon profil', icon: 'user', render: profileView, parent: 'accueil' },
 };
 
 // Sur téléphone, ces écrans sont dans la barre du bas ; les autres, sous « Plus ».
+// Sur ordinateur, la barre latérale les range en trois groupes.
 const PRIMARY = ['accueil', 'agenda', 'notes', 'projets'];
+const MORE = [['Suivi', ['absences', 'documents']], ['École', ['actualites', 'evenements', 'annuaire']]];
 const SKELETON_DELAY_MS = 150;
 
 let main;
@@ -186,7 +220,11 @@ let currentView = '';
 let currentPage = '';
 // Position de défilement de chaque page : deux projets n'ont pas la même.
 const scrolls = {};
+// Quand l'accueil a été dessiné pour la dernière fois : il affiche des durées (« dans 1 h 15 »).
+let homeShownAt = 0;
+let more = null;
 
+const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
 const setMenu = (open) => plus?.setAttribute('aria-expanded', String(open));
 
 function showShell(name) {
@@ -204,9 +242,10 @@ function showShell(name) {
       if (currentView === 'agenda' && Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) stepAgenda(dx < 0 ? 1 : -1);
     },
   });
-  links = Object.fromEntries(Object.entries(VIEWS).filter(([, view]) => !view.parent).map(([id, view]) => [id, h('a', { href: `#${id}` }, view.label)]));
+  links = Object.fromEntries(Object.entries(VIEWS).filter(([, view]) => !view.parent).map(([id, view]) => [id, h('a', { href: `#${id}` }, icon(view.icon), h('span', {}, view.label))]));
   const logout = h('button', {
     type: 'button',
+    class: 'logout',
     onclick: async () => {
       let failure = null;
       await post('/api/logout').catch((e) => { if (e.status !== 401) failure = e; });
@@ -220,24 +259,38 @@ function showShell(name) {
       history.replaceState(null, '', location.pathname);
       showLogin();
     },
-  }, 'Déconnexion');
+  }, icon('logout'), h('span', {}, 'Déconnexion'));
   plus = h('button', {
     type: 'button',
     class: 'plus',
     'aria-expanded': 'false',
     'aria-controls': 'plus-menu',
     onclick: () => setMenu(plus.getAttribute('aria-expanded') !== 'true'),
-  }, 'Plus');
+  }, icon('grid'), h('span', {}, 'Plus'));
+  const search = h('button', {
+    type: 'button',
+    class: 'search',
+    'aria-label': 'Aller à une page ou une information',
+    'aria-keyshortcuts': MAC ? 'Meta+K' : 'Control+K',
+    onclick: openPalette,
+  }, icon('search'), h('span', { class: 'search-label' }, 'Aller à…'), h('kbd', {}, MAC ? '⌘ K' : 'Ctrl K'));
 
   root.replaceChildren(h('div', { class: 'shell' },
     h('div', { class: 'side' },
-      h('header', { class: 'top' }, h('span', { class: 'brand' }, 'Panel étudiant'), h('a', { class: 'who', href: '#profil', 'aria-label': `Mon profil, ${name}` }, avatar({ id: 'moi', name }), h('span', {}, name))),
+      h('header', { class: 'top' },
+        h('span', { class: 'brand' }, 'Panel étudiant'),
+        h('a', { class: 'who', href: '#profil', 'aria-label': `Mon profil, ${name}` }, avatar({ id: 'moi', name }), h('span', {}, name)),
+        search),
       h('nav', { 'aria-label': 'Navigation' },
+        h('p', { class: 'group' }, 'Principal'),
         PRIMARY.map((id) => links[id]),
         plus,
-        h('div', { class: 'more', id: 'plus-menu' },
-          Object.keys(links).filter((id) => !PRIMARY.includes(id)).map((id) => links[id]),
-          logout))),
+        more = h('div', {
+          class: 'more',
+          id: 'plus-menu',
+          // Tab vers le contenu : le menu ne reste pas ouvert par-dessus.
+          onfocusout: (e) => { if (e.relatedTarget && !more.parentNode.contains(e.relatedTarget)) setMenu(false); },
+        }, MORE.flatMap(([title, ids]) => [h('p', { class: 'group' }, title), ...ids.map((id) => links[id])]), logout))),
     main));
   render();
 }
@@ -269,8 +322,13 @@ async function render() {
     if (key === active) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
-  if (PRIMARY.includes(active)) plus.removeAttribute('data-current');
-  else plus.setAttribute('data-current', 'true');
+  if (PRIMARY.includes(active)) {
+    plus.removeAttribute('data-current');
+    plus.removeAttribute('aria-current');
+  } else {
+    plus.setAttribute('data-current', 'true');
+    plus.setAttribute('aria-current', 'true'); // la page courante est dans le menu
+  }
 
   const title = h('h1', { tabindex: '-1' }, VIEWS[id].label);
   document.title = `${VIEWS[id].label} | Panel étudiant`;
@@ -298,17 +356,6 @@ async function render() {
 const section = (title, ...content) => h('section', { class: 'stack' }, h('h2', {}, title), ...content);
 const empty = (text) => h('p', { class: 'empty' }, text);
 const unavailable = () => empty('Indisponible pour le moment.');
-
-function courseRow(c, now = Date.now()) {
-  const live = c.start <= now && now < c.end;
-  return h('li', {}, h('button', { type: 'button', class: 'course', onclick: () => showCourse(c) },
-    h('span', { class: 'time' }, h('span', { class: 'line' }, time(c.start)), h('span', { class: 'line muted small' }, time(c.end))),
-    h('span', { class: 'grow' },
-      h('span', { class: 'line name' }, c.name),
-      c.place && h('span', { class: 'line small' }, c.campus && swatch(c.campus), c.place),
-      c.teacher && h('span', { class: 'line muted small' }, c.teacher)),
-    live ? h('span', { class: 'tag' }, 'En cours') : c.type === 'Examen' && h('span', { class: 'tag' }, 'Examen')));
-}
 
 /** Fenêtre de détail : se ferme avec Échap, le bouton Fermer ou un clic à côté. */
 function showDialog(title, ...content) {
@@ -510,58 +557,212 @@ async function eventsScreen() {
   ];
 }
 
+// --- Accueil ---
+
+const weekdayShort = new Intl.DateTimeFormat('fr-FR', { ...paris, weekday: 'short' });
+const dayNumber = new Intl.DateTimeFormat('fr-FR', { ...paris, day: 'numeric' });
+const shortWeekday = (t) => capitalize(weekdayShort.format(t).replace('.', ''));
+const MINUTE = 60_000;
+
+/** « 1 h 15 » ou « 50 min », jamais vide même à quelques secondes de l'échéance. */
+const inTime = (ms) => duration(Math.max(ms, MINUTE));
+
+/** Campus d'un cours : couleur et nom écrit. */
+const campusChip = (campus) => h('span', { class: `chip c-${campus.key}` }, swatch(campus), campus.name);
+
+/** La salle, sans le campus que la pastille écrit déjà : « Salle 12 (Nation 1) » devient « Salle 12 ». */
+function room(c) {
+  const name = c.campus ? c.place.replace(` (${c.campus.name})`, '') : c.place;
+  return name === c.campus?.name ? '' : name;
+}
+
+/** Le cours qui suit, avec la pause qui l'en sépare s'ils tombent le même jour. */
+function thenLine(after, then) {
+  if (isoFormat.format(after.end) !== isoFormat.format(then.start)) {
+    const days = calendarDay(then.start) - calendarDay(Date.now());
+    return `Ensuite : ${then.name}, ${days <= 1 ? relative(then.start) : day(then.start).toLowerCase()} à ${time(then.start)}`;
+  }
+  const gap = then.start - after.end;
+  return `Ensuite : ${then.name} à ${time(then.start)}${gap >= 15 * MINUTE ? `, après ${duration(gap)} de pause` : ''}`;
+}
+
+/** Ce qu'il faut savoir tout de suite : le cours en cours, le suivant, ou pourquoi il n'y en a pas. */
+function homeHero(courses, todays, now) {
+  if (!courses) {
+    return h('div', { class: 'hero down' },
+      h('p', { class: 'name' }, 'Les cours sont indisponibles pour le moment.'),
+      h('button', { type: 'button', onclick: () => { cache.delete('/api/home'); render(); } }, 'Réessayer'));
+  }
+  const next = courses[0];
+  if (!next) return h('p', { class: 'hero' }, 'Aucun cours dans les 6 prochaines semaines.');
+  const live = next.start <= now;
+  const today = isoFormat.format(next.start) === isoFormat.format(now);
+  const wait = inTime(next.start - now);
+  let label = `Cours en cours, jusqu'à ${time(next.end)}`;
+  if (!live && today) label = todays.some((c) => c.end <= now) ? `Pause, prochain cours dans ${wait}` : `Prochain cours, dans ${wait}`;
+  if (!live && !today) label = `${todays.length ? 'Journée terminée. ' : 'Pas de cours aujourd\'hui. '}Prochain cours, ${relative(next.start)}`;
+  const meta = [live ? '' : `${today ? 'Aujourd\'hui' : day(next.start)} à ${time(next.start)}`, room(next), next.teacher].filter(Boolean).join(' · ');
+  return h('button', { type: 'button', class: `hero${live ? ' live' : ''}`, onclick: () => showCourse(next) },
+    h('span', { class: 'hero-top' }, h('span', {}, label), next.campus && campusChip(next.campus)),
+    h('span', { class: 'name' }, next.name),
+    (meta || next.type === 'Examen') && h('span', { class: 'hero-meta' }, meta, next.type === 'Examen' && h('span', { class: 'tag' }, 'Examen')),
+    live && withVars(h('span', { class: 'pbar', 'aria-hidden': 'true' }, h('span', { class: 'bar-fill' })), { '--value': (now - next.start) / (next.end - next.start) }),
+    live && h('span', { class: 'hero-foot num' }, h('span', {}, time(next.start)), h('span', {}, `Reste ${inTime(next.end - now)}`), h('span', {}, time(next.end))),
+    courses[1] && h('span', { class: 'hero-then' }, thenLine(next, courses[1])));
+}
+
+/** La journée en frise : horaires, pauses, cours en cours repéré, cours finis marqués. */
+function todaySection(todays, now) {
+  if (!todays.length) return null;
+  const items = todays.flatMap((c, i) => {
+    const gap = i ? c.start - todays[i - 1].end : 0;
+    const live = c.start <= now && now < c.end;
+    const over = c.end <= now;
+    const where = [room(c), c.teacher].filter(Boolean).join(' · ');
+    return [
+      gap >= 10 * MINUTE && h('li', { class: 'flow-gap' }, `Pause, ${duration(gap)}`),
+      h('li', { class: `flow-item${live ? ' live' : ''}${over ? ' over' : ''}` },
+        h('span', { class: 'flow-time num' }, h('b', {}, time(c.start)), h('span', { class: 'muted' }, time(c.end))),
+        h('span', { class: `flow-dot${c.campus ? ` c-${c.campus.key}` : ''}`, 'aria-hidden': 'true' }),
+        h('button', { type: 'button', class: 'flow-body', onclick: () => showCourse(c) },
+          h('span', { class: 'flow-name' }, c.name, live && h('span', { class: 'tag live-tag' }, 'En cours'), over && h('span', { class: 'tag' }, 'Terminé'), c.type === 'Examen' && h('span', { class: 'tag exam' }, 'Examen')),
+          (c.campus || where) && h('span', { class: 'flow-meta' }, c.campus && campusChip(c.campus), where && h('span', { class: 'muted' }, where)),
+          live && withVars(h('span', { class: 'mini', 'aria-hidden': 'true' }, h('span', { class: 'bar-fill' })), { '--value': (now - c.start) / (c.end - c.start) }))),
+    ];
+  });
+  return section(`Aujourd'hui, ${todays.length} cours`, h('ol', { class: 'flow' }, items));
+}
+
+/** Quatre chiffres. Ce qui est en retard ou sous 10 est en rouge, écrit et marqué d'une icône. */
+function statTiles(data, courses) {
+  const semester = data.semester;
+  const average = semester?.average ?? semester?.provisional ?? null;
+  const soonest = data.deadlines?.reduce((first, p) => (first === null || p.date < first ? p.date : first), null) ?? null;
+  const tile = (name, label, value, href, { unit, note, bad, gauge } = {}) => h('li', {}, h('a', { class: `tile${bad ? ' bad' : ''}`, href },
+    h('span', { class: 'tile-label' }, icon(name), label),
+    h('span', { class: 'tile-value num' }, value, unit && h('small', {}, unit)),
+    gauge !== undefined && withVars(h('span', { class: 'gauge', 'aria-hidden': 'true' }, h('span', { class: 'gauge-fill' }), h('span', { class: 'gauge-mark' })), { '--value': Math.min(Math.max(gauge, 0), 1) }),
+    note && h('span', { class: 'tile-note' }, bad && icon('alert'), note)));
+  const tiles = [
+    average !== null && tile('notes', semester.average === null ? 'Moyenne provisoire' : 'Moyenne', grade(average), '#notes', { unit: '/20', gauge: average / 20, bad: average < 10, note: average < 10 ? `Sous 10 de ${grade(10 - average)}` : '' }),
+    data.absences && tile('absences', 'Absences non justifiées', String(data.absences.unjustified), '#absences', { bad: data.absences.unjustified > 0, note: `${data.absences.total} au total` }),
+    data.deadlines && tile('flag', 'Projets en cours', String(data.deadlines.length), '#projets', { note: soonest === null ? '' : `Prochain rendu ${relative(soonest)}` }),
+    courses && tile('calendar', 'Cours à venir', String(courses.length), '#agenda', { note: 'D\'ici 6 semaines' }),
+  ].filter(Boolean);
+  return tiles.length ? h('ul', { class: 'tiles', 'aria-label': 'Chiffres du semestre' }, tiles) : null;
+}
+
+/** Une échéance : sa date, son nom, ce qu'elle est, et dans combien de temps. */
+function dueRow({ date, title, meta, campus, href, open }) {
+  const soon = date - Date.now() <= 3 * DAY;
+  const content = [
+    h('span', { class: 'date-chip num' }, h('span', {}, shortWeekday(date)), h('b', {}, dayNumber.format(date))),
+    h('span', { class: 'grow' },
+      h('span', { class: 'line name' }, title),
+      h('span', { class: 'line small muted' }, meta.join(' · '), campus && ' ', campus && campusChip(campus))),
+    h('span', { class: `rel${soon ? ' hot' : ''}` }, capitalize(relative(date))),
+  ];
+  return h('li', {}, href ? h('a', { class: 'course', href }, content) : h('button', { type: 'button', class: 'course', onclick: open }, content));
+}
+
+/** Le prochain examen (sous 14 jours) et les rendus, dans l'ordre des dates. */
+function dueSection(data, courses, now) {
+  const exam = courses?.find((c) => c.type === 'Examen' && c.start - now <= 14 * DAY);
+  const rows = [
+    exam && { date: exam.start, row: dueRow({ date: exam.start, title: exam.name, meta: ['Examen', time(exam.start)], campus: exam.campus, open: () => showCourse(exam) }) },
+    ...(data.deadlines ?? []).slice(0, 3).map((p) => ({ date: p.date, row: dueRow({ date: p.date, title: p.name, meta: [p.practical ? 'TP' : p.type, deadline(p.date)], href: `#projet/${p.id}` }) })),
+  ].filter(Boolean).sort((a, b) => a.date - b.date);
+  return section('Échéances',
+    !data.deadlines && !exam ? unavailable() : rows.length ? h('ul', { class: 'rows dues' }, rows.map((r) => r.row)) : empty('Rien à rendre pour le moment.'),
+    data.deadlines && h('a', { href: '#projets', class: 'small' }, 'Tous les projets'));
+}
+
+/**
+ * Cinq jours à partir d'aujourd'hui, week-ends vides sautés : combien de cours, un examen,
+ * un rendu. Un appui ouvre la semaine de ce jour dans l'agenda.
+ */
+function nextDaysSection(courses, deadlines, now) {
+  // Agenda en panne : « Sans cours » serait faux, et le hero le dit déjà.
+  if (!courses) return null;
+  const days = new Map();
+  const entry = (key) => {
+    if (!days.has(key)) days.set(key, { count: 0, exam: false, due: false });
+    return days.get(key);
+  };
+  for (const c of courses) {
+    const e = entry(isoFormat.format(c.start));
+    e.count++;
+    e.exam ||= c.type === 'Examen';
+  }
+  for (const p of deadlines ?? []) entry(isoFormat.format(p.date)).due = true;
+  // Midi : ajouter des jours entiers reste dans le bon jour au changement d'heure.
+  const noon = Date.parse(`${isoFormat.format(now)}T12:00:00`);
+  const cells = [];
+  for (let i = 0; i < 21 && cells.length < 5; i++) {
+    const t = noon + i * DAY;
+    const key = isoFormat.format(t);
+    const weekend = [0, 6].includes(new Date(`${key}T12:00:00Z`).getUTCDay());
+    if (i > 0 && weekend && !days.has(key)) continue;
+    cells.push({ t, key, today: i === 0, ...days.get(key) });
+  }
+  return section('Prochains jours', h('ul', { class: 'ahead' }, cells.map(({ t, key, today, count, exam, due }) => h('li', {},
+    h('a', {
+      class: `ahead-day${today ? ' today' : ''}`,
+      href: '#agenda',
+      'aria-current': today ? 'date' : null,
+      onclick: () => { agendaWeek = key; agendaMode = 'semaine'; delete scrolls['#agenda']; },
+    },
+    h('span', { class: 'ahead-name' }, shortWeekday(t)),
+    h('b', { class: 'ahead-num num' }, dayNumber.format(t)),
+    h('span', { class: 'small' }, count ? `${count} cours` : 'Sans cours'),
+    exam && h('span', { class: 'flag exam' }, 'Examen'),
+    due && h('span', { class: 'flag rendu' }, 'Rendu'))))));
+}
+
+/** Une phrase pour la journée : cours restants, examen et rendus sous 7 jours. */
+function daySummary(data, courses, todays, now) {
+  const parts = [];
+  if (courses) {
+    const left = todays.filter((c) => c.end > now).length;
+    if (!todays.length) parts.push('Pas de cours aujourd\'hui');
+    else if (!left) parts.push('Journée terminée');
+    else if (left < todays.length) parts.push(`Encore ${left} cours aujourd'hui`);
+    else parts.push(`${left} cours aujourd'hui${todays[0].start > now ? `, le premier à ${time(todays[0].start)}` : ''}`);
+  }
+  const exam = courses?.find((c) => c.type === 'Examen' && c.start - now <= 7 * DAY);
+  if (exam) parts.push(`examen ${relative(exam.start)}`);
+  const due = (data.deadlines ?? []).filter((p) => p.date - now <= 7 * DAY);
+  if (due.length === 1) parts.push(`rendu ${relative(due[0].date)}`);
+  if (due.length > 1) parts.push(`${due.length} rendus cette semaine`);
+  return parts.length ? `${capitalize(parts.join(', '))}.` : '';
+}
+
+const newsStrip = (news) => section('Actualités',
+  !news ? unavailable() : news.length
+    ? h('ul', { class: 'news-grid' }, news.map((n) => h('li', {}, h('a', { class: 'news-card', href: '#actualites' },
+      h('span', { class: 'name' }, n.title),
+      n.date && h('span', { class: 'muted small' }, dateFormat.format(n.date))))))
+    : empty('Aucune actualité.'),
+  news && h('a', { href: '#actualites', class: 'small' }, 'Toutes les actualités'));
+
 async function homeView(title) {
   const data = await load('/api/home');
   title.textContent = `Bonjour ${userName.split(' ')[0]}`;
   const now = Date.now();
+  homeShownAt = now;
   const todayKey = isoFormat.format(now);
   const courses = data.courses?.filter((c) => c.end > now) ?? null;
-  const next = courses?.[0];
-  const exam = courses?.find((c) => c.type === 'Examen');
-  const isToday = (t) => isoFormat.format(t) === todayKey;
-
-  const hero = !courses
-    ? unavailable()
-    : next
-      ? h('button', { type: 'button', class: 'next', onclick: () => showCourse(next) },
-        h('span', { class: 'small' }, next.start <= now ? 'Cours en cours' : isToday(next.start) ? 'Prochain cours' : `Prochain cours, ${relative(next.start)}`),
-        h('span', { class: 'name' }, next.name),
-        h('span', {}, next.start <= now ? `Jusqu'à ${time(next.end)}` : `${isToday(next.start) ? 'Aujourd\'hui' : day(next.start)} à ${time(next.start)}`),
-        next.place && h('span', { class: 'small' }, next.place))
-      : h('p', { class: 'next' }, 'Aucun cours dans les 6 prochaines semaines.');
-
-  const stat = (value, label, href, danger) => h('div', {}, h('dd', {}, h('a', { href, class: danger ? 'danger' : '' }, value)), h('dt', {}, label));
-  const semester = data.semester;
-  const average = semester?.average ?? semester?.provisional ?? null;
-  const stats = [
-    average !== null && stat(grade(average), semester.average === null ? 'Moyenne provisoire' : 'Moyenne', '#notes'),
-    data.absences && stat(String(data.absences.unjustified), 'Absences non justifiées', '#absences', data.absences.unjustified > 0),
-    data.deadlines && stat(String(data.deadlines.length), 'Projets en cours', '#projets'),
-    courses && stat(String(courses.length), 'Cours à venir', '#agenda'),
-  ].filter(Boolean);
-
-  const days = new Map();
-  for (const c of courses?.slice(1, 7) ?? []) {
-    const key = isoFormat.format(c.start);
-    days.set(key, [...(days.get(key) ?? []), c]);
-  }
+  const todays = data.courses?.filter((c) => isoFormat.format(c.start) === todayKey) ?? [];
+  const summary = daySummary(data, courses, todays, now);
 
   return [
-    h('p', { class: 'muted' }, day(now)),
-    hero,
-    stats.length > 0 && h('dl', { class: 'metrics stats' }, stats),
-    h('div', { class: 'home' },
-      h('div', { class: 'column' },
-        exam && section(`Prochain examen : ${day(exam.start)}, ${relative(exam.start)}`, h('ul', { class: 'rows' }, courseRow(exam, now))),
-        days.size > 0 && section('Ensuite',
-          [...days.values()].map((list) => h('div', { class: 'stack' },
-            h('h3', { class: 'day-title' }, isToday(list[0].start) ? 'Aujourd\'hui' : day(list[0].start)),
-            h('ul', { class: 'rows' }, list.map((c) => courseRow(c, now)))))),
-        homeBlock('À rendre', data.deadlines?.slice(0, 3), deadlineRow, 'Rien à rendre pour le moment.', h('a', { href: '#projets', class: 'small' }, 'Tous les projets'))),
-      h('div', { class: 'column' },
-        homeBlock('Événements', data.events, eventRow, 'Aucun événement à venir.', h('a', { href: '#evenements', class: 'small' }, 'Tous les événements')),
-        homeBlock('Actualités', data.news, (n) => h('li', {}, h('a', { class: 'course', href: '#actualites' },
-          h('span', { class: 'grow' }, h('span', { class: 'line name' }, n.title), n.date && h('span', { class: 'line muted small' }, dateFormat.format(n.date))))), 'Aucune actualité.', h('a', { href: '#actualites', class: 'small' }, 'Toutes les actualités')))),
+    h('div', { class: 'stack' }, h('p', { class: 'muted' }, day(now)), summary && h('p', { class: 'day-summary' }, summary)),
+    // Deux colonnes dès 1100 px, une seule en dessous : l'ordre du document est celui de l'écran.
+    h('div', { class: 'dash' },
+      h('div', { class: 'dash-col' }, homeHero(courses, todays, now), todaySection(todays, now)),
+      h('div', { class: 'dash-col' }, statTiles(data, courses), dueSection(data, courses, now), nextDaysSection(data.courses, data.deadlines, now)),
+      homeBlock('Événements', data.events, eventRow, 'Aucun événement à venir.', h('a', { href: '#evenements', class: 'small' }, 'Tous les événements')),
+      newsStrip(data.news)),
   ];
 }
 
@@ -1463,13 +1664,8 @@ const NEW_FOR = 7 * DAY;
 const isNew = (file) => file.date !== null && Date.now() - file.date < NEW_FOR;
 const extensionOf = (file) => file.fileName.match(/\.([a-z0-9]{1,5})$/i)?.[1].toLowerCase() ?? '';
 
-// Famille de chaque type, pour sa couleur. L'extension reste toujours écrite.
-const TYPE_TONES = {
-  pdf: 'pdf', ppt: 'slides', pptx: 'slides', odp: 'slides', key: 'slides', doc: 'doc', docx: 'doc', odt: 'doc', rtf: 'doc',
-  xls: 'sheet', xlsx: 'sheet', ods: 'sheet', csv: 'sheet', zip: 'archive', rar: 'archive', '7z': 'archive', gz: 'archive', tar: 'archive',
-  png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image',
-};
-const typeBadge = (file) => h('span', { class: `tag file-type t-${TYPE_TONES[extensionOf(file)] ?? 'other'}` }, fileExtension(file));
+// Le type s'écrit (PDF, DOCX…) sans couleur : l'extension suffit à le reconnaître.
+const typeBadge = (file) => h('span', { class: 'tag file-type' }, fileExtension(file));
 
 const IMAGE_TYPES = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp']);
 const TEXT_TYPES = new Set(['txt', 'md', 'csv', 'tsv', 'log', 'sql', 'java', 'py', 'js', 'ts', 'c', 'h', 'cpp', 'hpp', 'cs', 'kt', 'php', 'rb', 'go', 'rs', 'sh', 'json', 'xml', 'html', 'css', 'yml', 'yaml']);
@@ -1630,11 +1826,16 @@ function openViewer(items, index, opener) {
 const SEMESTERLESS = 'Autres matières';
 const ALL_YEAR = 'Toute l\'année';
 
+/** Tous les dossiers à la fois, avec leurs fichiers (null si un dossier ne répond pas). */
+async function loadFolders() {
+  const sources = await load(withYear('/api/documents'));
+  return Promise.all(sources.map(async (source) => ({ ...source, files: await load(withYear(`/api/documents/${source.id}`)).catch((e) => (e.status === 401 ? Promise.reject(e) : null)) })));
+}
+
 async function documentsView() {
   const picker = await yearField();
-  const sources = await load(withYear('/api/documents'));
   // Tous les dossiers à la fois : leurs effectifs, les nouveautés et la recherche en ont besoin.
-  const folders = await Promise.all(sources.map(async (source) => ({ ...source, files: await load(withYear(`/api/documents/${source.id}`)).catch((e) => (e.status === 401 ? Promise.reject(e) : null)) })));
+  const folders = await loadFolders();
   const explorer = h('div', { class: 'explorer' });
   const pane = h('div', { class: 'files stack' });
   const buttons = {};
@@ -1779,6 +1980,165 @@ function relativePast(date) {
   return days < 30 ? `il y a ${days} jours` : shortFormat.format(date);
 }
 
+// --- Aller à… (Ctrl K) ---
+
+const PALETTE_PAGES = ['accueil', 'agenda', 'notes', 'projets', 'absences', 'documents', 'actualites', 'evenements', 'annuaire', 'profil'];
+// Combien de résultats par famille : un même cours revient chaque semaine.
+const PALETTE_LIMITS = { Pages: 10, Cours: 5, Rendus: 3, Notes: 4, Documents: 5, Événements: 3, Actualités: 3 };
+const PALETTE_ORDER = Object.keys(PALETTE_LIMITS);
+const goTo = (hash) => () => { location.hash = hash; };
+// Sans accents ni majuscules : « ecole » trouve « École ».
+const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+
+/** Ce que l'accueil a chargé, rendu cherchable. */
+function paletteItems(data) {
+  const now = Date.now();
+  return [
+    ...(data.courses ?? []).filter((c) => c.end > now).map((c) => ({ group: 'Cours', icon: 'calendar', label: c.name, hint: [`${day(c.start)}, ${time(c.start)}`, c.place].filter(Boolean).join(' · '), go: () => showCourse(c) })),
+    ...(data.deadlines ?? []).map((p) => ({ group: 'Rendus', icon: 'flag', label: p.name, hint: `${capitalize(relative(p.date))}, ${deadline(p.date)}`, go: goTo(`#projet/${p.id}`) })),
+    ...(data.events ?? []).map((e) => ({ group: 'Événements', icon: 'star', label: e.title, hint: `${shortFormat.format(e.date)}, ${time(e.date)}`, go: () => showEvent(e) })),
+    ...(data.news ?? []).map((n) => ({ group: 'Actualités', icon: 'news', label: n.title, hint: n.date ? dateFormat.format(n.date) : '', go: goTo('#actualites') })),
+  ];
+}
+
+/** Les matières de l'année affichée : la moyenne et le semestre servent de repères. */
+function noteItems(semesters) {
+  const year = schoolYear ? ` · ${yearLabel(schoolYear)}` : '';
+  return semesters.flatMap((semester) => semester.subjects.map((subject) => {
+    const value = subjectValue(subject);
+    const hint = [semester.name, value === null ? 'Pas de note' : `${grade(value)} / 20`, subject.teacher].filter(Boolean).join(' · ');
+    return { group: 'Notes', icon: 'notes', label: subject.name, hint: hint + year, go: () => showSubject(subject) };
+  }));
+}
+
+/** Les fichiers de tous les dossiers ; un appui ouvre la visionneuse sur ce seul fichier. */
+const documentItems = (folders) => folders.flatMap((folder) => (folder.files ?? []).map((file) => ({
+  group: 'Documents',
+  icon: 'docs',
+  label: file.title,
+  hint: [folder.name, file.date && dateFormat.format(file.date)].filter(Boolean).join(', '),
+  go: () => openViewer([{ folder, file }], 0, null),
+})));
+
+function openPalette() {
+  setMenu(false);
+  const pages = PALETTE_PAGES.map((id) => ({ group: 'Pages', icon: VIEWS[id].icon, label: VIEWS[id].label, hint: '', go: goTo(`#${id}`) }));
+  let items = pages;
+  const loaded = { home: [], notes: [], documents: [] };
+  let shown = [];
+  let active = 0;
+
+  const input = h('input', {
+    type: 'text',
+    role: 'combobox',
+    'aria-label': 'Aller à',
+    'aria-expanded': 'true',
+    'aria-controls': 'palette-list',
+    'aria-autocomplete': 'list',
+    placeholder: 'Une page, un cours, un rendu…',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    enterkeyhint: 'go',
+  });
+  const list = h('div', { id: 'palette-list', role: 'listbox', 'aria-label': 'Résultats' });
+  const none = h('p', { class: 'palette-empty muted', 'aria-hidden': 'true' });
+  // Lue par les lecteurs d'écran à chaque saisie : le nombre de résultats, ou leur absence.
+  const status = h('p', { class: 'sr-only', role: 'status' });
+  // Les documents demandent une requête par dossier : dits à l'écran pendant qu'ils arrivent.
+  const wait = h('p', { class: 'palette-hint small muted' });
+  const dialog = h('dialog', {
+    class: 'sheet palette',
+    'aria-label': 'Aller à',
+    onclose: () => dialog.remove(),
+    onclick: (e) => {
+      if (e.target === dialog) dialog.close();
+    },
+  },
+  h('div', { class: 'palette-field' }, icon('search'), input, h('button', { type: 'button', onclick: () => dialog.close() }, 'Fermer')),
+  list,
+  none,
+  status,
+  wait,
+  h('p', { class: 'palette-hint small muted' }, 'Pages, puis cours des 6 prochaines semaines, rendus, notes, documents, événements et actualités.'));
+
+  const open = (item) => {
+    dialog.close();
+    item.go();
+  };
+  const draw = () => {
+    const words = plain(input.value).split(/\s+/).filter(Boolean);
+    const counts = {};
+    shown = (words.length ? items : pages).filter((item) => {
+      if (words.some((word) => !plain(`${item.label} ${item.hint}`).includes(word))) return false;
+      counts[item.group] = (counts[item.group] ?? 0) + 1;
+      return counts[item.group] <= PALETTE_LIMITS[item.group];
+    });
+    active = Math.min(active, Math.max(shown.length - 1, 0));
+    const groups = [];
+    const options = shown.map((item, i) => {
+      if (item.group !== groups.at(-1)?.name) groups.push({ name: item.group, options: [] });
+      const option = h('div', { id: `palette-option-${i}`, role: 'option', class: 'palette-option', 'aria-selected': String(i === active), onclick: () => open(item) },
+        h('span', { class: 'palette-icon' }, icon(item.icon)),
+        h('span', { class: 'grow' }, h('span', { class: 'line name' }, item.label), item.hint && h('span', { class: 'line small muted' }, item.hint)));
+      groups.at(-1).options.push(option);
+      return option;
+    });
+    // Un groupe nommé par son titre : lu au passage d'un résultat à l'autre.
+    list.replaceChildren(...groups.map(({ name, options: members }) => h('div', { role: 'group', 'aria-label': name },
+      h('p', { class: 'palette-group', 'aria-hidden': 'true' }, name), members)));
+    none.textContent = shown.length ? '' : 'Rien ne correspond.';
+    input.setAttribute('aria-expanded', String(shown.length > 0));
+    if (shown.length) input.setAttribute('aria-activedescendant', `palette-option-${active}`);
+    else input.removeAttribute('aria-activedescendant');
+    options[active]?.scrollIntoView({ block: 'nearest' });
+  };
+  const announce = () => { status.textContent = shown.length ? `${shown.length} résultat${shown.length > 1 ? 's' : ''}` : 'Aucun résultat'; };
+
+  // Les familles gardent l'ordre de PALETTE_ORDER ; le tri est stable, l'ordre d'origine reste dans chacune.
+  const refresh = () => {
+    items = [...pages, ...loaded.home, ...loaded.notes, ...loaded.documents].sort((a, b) => PALETTE_ORDER.indexOf(a.group) - PALETTE_ORDER.indexOf(b.group));
+    if (!dialog.isConnected) return;
+    draw();
+    if (input.value) announce();
+  };
+  let documentsAsked = false;
+  const askDocuments = () => {
+    if (documentsAsked) return;
+    documentsAsked = true;
+    wait.textContent = 'Recherche aussi dans les documents…';
+    loadFolders().then((folders) => { loaded.documents = documentItems(folders); }, () => {}).finally(() => {
+      wait.textContent = '';
+      refresh();
+    });
+  };
+  input.addEventListener('input', () => {
+    if (input.value.trim()) askDocuments();
+    active = 0;
+    draw();
+    announce();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      active = (active + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % (shown.length || 1);
+      draw();
+    }
+    if (e.key === 'Enter' && shown[active]) {
+      e.preventDefault();
+      open(shown[active]);
+    }
+  });
+
+  draw();
+  root.append(dialog);
+  dialog.showModal();
+  input.focus();
+  // L'accueil et les notes sont chargés à l'ouverture (un appel chacun, déjà en mémoire s'ils datent de moins
+  // d'une minute) ; les pages restent utilisables en attendant leur réponse.
+  load('/api/home').then((data) => { loaded.home = paletteItems(data); refresh(); }, () => {});
+  load(withYear('/api/notes')).then((semesters) => { loaded.notes = noteItems(semesters); refresh(); }, () => {});
+}
+
 // --- Démarrage ---
 
 window.addEventListener('hashchange', () => {
@@ -1790,9 +2150,29 @@ window.addEventListener('beforeinstallprompt', (e) => {
   installPrompt = e;
 });
 
+// Un onglet laissé sur l'accueil garde l'heure de son dernier dessin (« dans 1 h 15 », « en cours ») :
+// au retour, on le redessine s'il date de plus d'une minute, comme le cache.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && main?.isConnected && currentView === 'accueil' && !root.querySelector('dialog') && Date.now() - homeShownAt > CACHE_MS) render();
+});
+
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') setMenu(false);
-  if (!main?.isConnected || currentView !== 'agenda' || ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target?.tagName)) return;
+  if (e.key === 'Escape' && plus?.getAttribute('aria-expanded') === 'true') {
+    // Le focus était dans le menu qui disparaît : le rendre au bouton Plus plutôt que de le perdre.
+    const inside = more?.contains(e.target);
+    setMenu(false);
+    if (inside) plus.focus();
+  }
+  const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target?.tagName);
+  // Ctrl K (ou Cmd K), ou « / » hors d'un champ. Jamais une deuxième fenêtre par-dessus une autre,
+  // mais le raccourci reste à nous : sinon le navigateur ouvrirait sa propre recherche.
+  const shortcut = ((e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'k') || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey);
+  if (shortcut && main?.isConnected) {
+    e.preventDefault();
+    if (!root.querySelector('dialog')) openPalette();
+    return;
+  }
+  if (!main?.isConnected || currentView !== 'agenda' || typing) return;
   if (e.key === 'ArrowLeft') stepAgenda(-1);
   if (e.key === 'ArrowRight') stepAgenda(1);
 });
