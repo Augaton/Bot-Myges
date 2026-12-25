@@ -1,6 +1,7 @@
 import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, MessageFlags, SlashCommandBuilder } from 'discord.js';
 import { Command, CommandInteraction } from '../core/command';
-import { closeSession, hasAccount, loadData, saveData } from '../core/store';
+import { eraseFromBackups } from '../core/backups';
+import { closeSession, eraseUser, hasAccount, loadData, saveData } from '../core/store';
 import { forgetUser } from '../core/mygesData';
 import { log } from '../utils/logger';
 import { removeFeed } from '../tasks/agendaFeeds';
@@ -20,20 +21,13 @@ export function forgetAccount(userId: string): number {
     closeSession(userId);
     forgetUser(userId);
 
-    // 2. Disque : identifiants, alertes et liens.
+    // 2. Disque : identifiants, alertes et liens, copies de secours comprises.
     removeFeed(userId); // le lien d'abonnement cesse de fonctionner
     dropTicket(userId); // le lien de connexion au panel aussi
     const data = loadData();
-    delete data.users[userId];
-    delete data.alerts[userId];
-    let removedRefs = 0;
-    for (const cfg of Object.values(data.guilds)) {
-        if (cfg.referenceUserId === userId) {
-            delete cfg.referenceUserId;
-            removedRefs++;
-        }
-    }
+    const removedRefs = eraseUser(data, userId);
     saveData(data);
+    eraseFromBackups(userId);
     return removedRefs;
 }
 

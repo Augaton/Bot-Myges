@@ -195,6 +195,12 @@ export function ownGroup(project: any, uid: number | null) {
     return project.groups.find((g: any) => Array.isArray(g?.project_group_students) && g.project_group_students.some((s: any) => Number(s?.u_id) === uid)) ?? null;
 }
 
+/** Les fichiers déposés par ce groupe pour une étape : MyGES y joint ceux de TOUS les groupes. */
+export function groupFiles(step: any, group: any): any[] {
+    if (!Array.isArray(step?.files)) return [];
+    return step.files.filter((f: any) => Number(f?.pgr_id) === Number(group?.project_group_id) && f?.psf_id != null);
+}
+
 /** Changer d'équipe n'a de sens qu'en choix libre, tant que le projet est en cours. */
 export const groupChoiceOpen = (project: any): boolean =>
     !!getNextStep(project) && /libre/i.test(String(project?.project_type_group ?? ''));

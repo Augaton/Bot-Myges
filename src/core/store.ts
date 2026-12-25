@@ -187,6 +187,24 @@ export function getUserAlerts(data: SavedData, userId: string): UserAlerts {
 }
 
 /**
+ * Retire de `data` tout ce qui concerne un utilisateur, y compris son rôle de compte de
+ * référence. Renvoie le nombre de serveurs dont il était la référence.
+ */
+export function eraseUser(data: SavedData, userId: string): number {
+    delete data.users[userId];
+    delete data.alerts[userId];
+    delete data.feeds?.[userId];
+    let removedRefs = 0;
+    for (const cfg of Object.values(data.guilds)) {
+        if (cfg.referenceUserId === userId) {
+            delete cfg.referenceUserId;
+            removedRefs++;
+        }
+    }
+    return removedRefs;
+}
+
+/**
  * Oublie ce que les alertes ont déjà vu (notes, rappels, agenda, supports, événements) en gardant les
  * préférences : au passage suivant, tout est réamorcé sans MP.
  */

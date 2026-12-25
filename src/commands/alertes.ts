@@ -43,9 +43,9 @@ const command: Command = {
                             : '❌ Désactivées',
                     },
                     {
-                        name: '⏰ Rappels de rendus',
+                        name: '⏰ Rappels de rendus et d\'examens',
                         value: alerts.reminders
-                            ? '✅ Activés : un MP la veille (24 h avant) et 2 h avant chaque échéance de projet ou de TP, et une semaine avant si tu n\'as pas encore de groupe.'
+                            ? '✅ Activés : un MP la veille (24 h avant) et 2 h avant chaque échéance de projet ou de TP, et une semaine avant si tu n\'as pas encore de groupe. Pour tes examens, un MP une semaine avant, puis la veille.'
                             : '❌ Désactivés',
                     },
                     {

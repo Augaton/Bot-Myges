@@ -6,6 +6,7 @@ import {
 } from 'discord.js';
 import { commands, commandsJSON } from './core/registry';
 import type { Command, CommandInteraction } from './core/command';
+import { backupData, backupFiles } from './core/backups';
 import { hubCommand, refreshHubs } from './core/hub';
 import { loadData, saveData, sessionCount, tightenPermissions } from './core/store';
 import { handleLoginModal, LOGIN_MODAL_ID } from './commands/login';
@@ -33,9 +34,12 @@ if (!TOKEN) {
 // Données chargées (et chiffrement migré au besoin) dès le démarrage : un
 // fichier corrompu doit empêcher le lancement, pas faire échouer chaque commande.
 try {
+    if (!fs.existsSync(DB_FILE) && backupFiles().length) {
+        logError('STORE', `${DB_FILE} a disparu, le bot repart sans aucun compte. Une copie de secours existe à côté : voir DEPLOY.md.`);
+    }
     loadData();
 } catch (e) {
-    console.error(`❌ ERREUR CRITIQUE : lecture de ${DB_FILE} impossible :`, e);
+    console.error(`❌ ERREUR CRITIQUE : lecture de ${DB_FILE} impossible (copies de secours : voir DEPLOY.md) :`, e);
     process.exit(EXIT_CONFIG);
 }
 
@@ -45,6 +49,8 @@ tightenPermissions([ENV_FILE, DB_FILE, LEGACY_BACKUP, CAMPUS_FILE]);
 if (fs.existsSync(LEGACY_BACKUP)) {
     log('STORE', `${LEGACY_BACKUP} existe encore : cette copie garde d'anciens identifiants, même après /logout. Supprime-la.`);
 }
+
+backupData();
 
 const client = new Client({
     intents: [GatewayIntentBits.Guilds],
@@ -189,6 +195,8 @@ client.once(Events.ClientReady, async (ready) => {
         setInterval(runFeedRefresh, FEED_INTERVAL),
         setInterval(watchGateway, 60_000),
         setInterval(logHealth, 60 * 60 * 1000),
+        // Copie de secours : une par jour, la première heure venue.
+        setInterval(backupData, 60 * 60 * 1000),
     );
     logHealth();
 });

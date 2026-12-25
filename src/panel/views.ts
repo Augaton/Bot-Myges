@@ -1,6 +1,6 @@
 // Réponses de l'API du panel : seulement ce que l'écran affiche, jamais la réponse
 // brute de MyGes. Tout est du texte : le navigateur l'insère sans l'interpréter.
-import { courseName, coursePlace, fullName, getNextStep, groupChoiceOpen, ownGroup, paragraphs, snippet } from '../utils/format';
+import { courseName, coursePlace, fullName, getNextStep, groupChoiceOpen, groupFiles, ownGroup, paragraphs, snippet } from '../utils/format';
 import { generalAverage, toSubject } from '../utils/grades';
 import { campusOf, CourseCampus, REMOTE_CAMPUS } from '../utils/campuses';
 import { dayKey } from '../utils/datePicker';
@@ -95,8 +95,7 @@ function projectSteps(project: any, group: any) {
             // Sans date : null. Number(null) vaudrait 0, soit le 1er janvier 1970.
             date: Number(step?.psp_limit_date) || null,
             files: group
-                ? list(step?.files)
-                    .filter((f) => Number(f?.pgr_id) === Number(group.project_group_id) && f?.psf_id != null)
+                ? list(groupFiles(step, group))
                     .map((f) => ({
                         id: String(f.psf_id),
                         title: snippet(String(f?.psf_name || f?.psf_desc || ''), 160) || 'Dépôt',

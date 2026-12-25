@@ -9,39 +9,27 @@ export function buildChangelogEmbed(client: Client): EmbedBuilder {
     // Annonce publique : le lien du panel n'y figure que s'il a été renseigné.
     const panelLink = panelPublicUrl();
     return new EmbedBuilder()
-        .setTitle(`🚀 Mise à jour ${BOT_VERSION} - "Prévenu à temps"`)
-        .setDescription('De nouvelles alertes en MP, et de quoi savoir où tu en es avant les examens.')
+        .setTitle(`🚀 Mise à jour ${BOT_VERSION} - "Prêt pour les examens"`)
+        .setDescription('Tes examens annoncés à l\'avance, l\'état de tes dépôts dans les rappels, et tes moyennes en une courbe.')
         .setColor(0x5865f2)
         .setThumbnail(client.user?.displayAvatarURL() || null)
         .addFields(
             {
-                name: '🔔 Trois nouvelles alertes en MP',
-                value:
-                    '• 📚 Un support de cours déposé dans une de tes matières : un MP en fin de journée.\n' +
-                    '• 🎉 Un événement publié par l\'école, puis un rappel avant la fin des inscriptions.\n' +
-                    '• 👥 Pas encore de groupe une semaine avant un rendu : un rappel tant qu\'il reste le temps d\'en trouver un.',
+                name: '🎓 Tes examens, rappelés en MP',
+                value: '• Un MP une semaine avant, puis un la veille, avec l\'heure, la salle et le campus.',
             },
             {
-                name: '📊 Tes notes, avant l\'examen',
-                value:
-                    '• « Quelle note me faut-il ? » : clique sur une matière pour voir ce qu\'il te faut à l\'examen.\n' +
-                    '• « Simuler ma moyenne » : imagine tes prochaines notes, ta moyenne générale se recalcule.',
+                name: '📤 As-tu déposé ton rendu ?',
+                value: '• Les rappels 24 h et 2 h avant un rendu disent combien de fichiers ton groupe a déjà déposés sur MyGES.',
             },
             {
-                name: '🖨️ Agenda et notes sur papier',
-                value: '• Un bouton pour imprimer ta semaine, ton mois ou tes notes, sur une page propre.',
-            },
-            {
-                name: '✨ Un panel plus lisible',
-                value:
-                    '• Projets : les échéances proches ne se chevauchent plus.\n' +
-                    '• Documents : sur téléphone, le dossier ouvert et les résultats de recherche s\'affichent en premier.\n' +
-                    '• Les recherches ignorent les accents, et les fichiers texte venus de Windows s\'affichent correctement.',
+                name: '📈 L\'évolution de tes moyennes',
+                value: '• Dans le panel, page Notes : une courbe avec un point par période, années passées comprises.',
             },
             {
                 name: '✅ Aucune action requise',
                 value:
-                    '• Les nouvelles alertes sont déjà actives. Pour en couper une : `/alertes`.\n' +
+                    '• Les rappels d\'examens suivent ton réglage des rappels de rendus. Pour les couper : `/alertes`.\n' +
                     '• Service non officiel, sans lien avec MyGES ni le Réseau GES.' +
                     (panelLink ? `\n• Accès : ${panelLink}` : ''),
             }

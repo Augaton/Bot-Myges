@@ -61,7 +61,7 @@ export function hubMessage(client: Client) {
         '🔐 **Se connecter** : la première fois, avec ton identifiant MyGES (`p.nom`).',
         '📅 **Agenda** et 📊 **Notes** : ta semaine et tes moyennes en image.',
         panel ? '🌐 **Panel** : absences, projets, documents et tout le reste, sur le site, sans retaper ton mot de passe.' : null,
-        '🔔 **Alertes** : nouvelles notes, absences, rendus, changements d\'agenda, supports de cours et événements en MP.',
+        '🔔 **Alertes** : nouvelles notes, absences, rendus, examens, changements d\'agenda, supports de cours et événements en MP.',
         '🏫 **Campus** : adresses et codes d\'accès.',
     ];
     const embed = new EmbedBuilder()

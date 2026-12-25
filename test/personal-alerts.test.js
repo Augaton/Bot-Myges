@@ -32,11 +32,11 @@ test('notes, rappel la veille et changement d\'agenda : premier passage silencie
     const absences = [{ course_name: 'Anglais', date: now - 48 * H, justified: true }];
 
     // Passage 1 : connexion, notes et absences (mémorisées), projets et TP (rendu
-    // dans 20 h → rappel « demain »), agenda (mémorisé).
+    // dans 20 h → rappel « demain », avec l'identité pour l'état du dépôt), agenda (mémorisé).
     const years = () => json(200, { result: [2026] }); // l'année en cours selon MyGes, lue une fois
     mockFetch([
         login(), years(), json(200, { result: grades }), json(200, { result: absences }), json(200, { result: projects }),
-        new Response(null, { status: 204 }), json(200, { result: lesson(26) }),
+        new Response(null, { status: 204 }), json(200, { result: { uid: 7 } }), json(200, { result: lesson(26) }),
     ]);
     await runPersonalCheck(client);
     assert.deepStrictEqual(titles(), ['📅 Rendu demain']);
@@ -339,7 +339,7 @@ test('sans groupe : un MP une semaine avant le rendu, en journée, à qui peut e
         if (u.includes('oauth')) return login();
         if (u.includes('/me/years')) return json(200, { result: [2026] });
         if (u.includes('/projects')) return json(200, { result: projects });
-        if (u.includes('/practicals')) return new Response(null, { status: 204 });
+        if (u.includes('/practicals') || u.includes('/agenda')) return new Response(null, { status: 204 });
         if (u.endsWith('/me')) { accounts++; return account(); }
         throw new Error(`fetch inattendu : ${u}`);
     };
@@ -372,6 +372,103 @@ test('sans groupe : un MP une semaine avant le rendu, en journée, à qui peut e
     await box.at('2026-11-10T08:00:00Z');
     assert.strictEqual(box.embed(1).title, '📅 Rendu demain');
     assert.strictEqual(box.sent.length, 2);
+});
+
+test('rappel de rendu : dit si le groupe a déjà déposé un fichier, et se tait quand il ne peut pas le savoir', async (t) => {
+    const box = solo(t, 'd1', { reminders: true }, '2026-11-23T08:00:00Z');
+    const due = Date.parse('2026-11-25T10:00:00Z');
+    const file = (group, id) => ({ pgr_id: group, psf_id: id, psf_name: 'rapport' });
+    const project = (id, files, groups = [{ project_group_id: 5, project_group_students: [{ u_id: 7 }] }, { project_group_id: 6, project_group_students: [{ u_id: 8 }] }]) => ({
+        project_id: id, name: `Projet ${id}`, groups, steps: [{ psp_id: id, psp_limit_date: due, psp_type: 'Rendu', files }],
+    });
+    // Le dépôt d'un autre groupe ne compte pas : MyGES envoie ceux de tout le monde.
+    const projects = [project(1, [file(6, 1)]), project(2, [file(5, 2), file(6, 3), file(5, 4)]), project(3, [], [])];
+    let accounts = 0;
+    let account = () => json(200, { result: { uid: 7 } });
+    globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('oauth')) return login();
+        if (u.includes('/me/years')) return json(200, { result: [2026] });
+        if (u.includes('/projects')) return json(200, { result: projects });
+        if (u.includes('/practicals') || u.includes('/agenda')) return new Response(null, { status: 204 });
+        if (u.endsWith('/me')) { accounts++; return account(); }
+        throw new Error(`fetch inattendu : ${u}`);
+    };
+    const deposit = (i) => box.sent.at(-1).embeds[i].data.fields.find((f) => f.name.includes('Dépôt'))?.value;
+
+    await box.at('2026-11-23T10:00:00Z');
+    assert.strictEqual(accounts, 0, 'rendu encore loin : son identité n\'est pas lue');
+
+    // Identité refusée : le rappel de la veille part quand même, sans parler du dépôt.
+    account = () => json(403, {});
+    await box.at('2026-11-24T10:05:00Z');
+    assert.strictEqual(box.sent.length, 1);
+    assert.strictEqual(deposit(0), undefined);
+
+    account = () => json(200, { result: { uid: 7 } });
+    await box.at('2026-11-25T07:30:00Z');
+    await box.at('2026-11-25T08:05:00Z'); // calculé sur la lecture de 7 h 30
+    assert.strictEqual(box.sent.length, 2);
+    assert.match(deposit(0), /^Aucun fichier de ton groupe sur MyGES \(vu <t:\d+:R>\)\. C'est normal si/);
+    assert.match(deposit(1), /^✅ 2 fichiers de ton groupe sur MyGES/);
+    assert.strictEqual(deposit(2), undefined, 'sans groupe, rien à dire du dépôt');
+});
+
+test('examens : un seul MP une semaine avant la session, puis un la veille de chacun', async (t) => {
+    const box = solo(t, 'x1', { reminders: true }, '2026-12-01T12:00:00Z');
+    const course = (id, name, start, extra = {}) => ({
+        reservation_id: id, name, type: 'Examen', start_date: Date.parse(start), end_date: Date.parse(start) + 2 * H,
+        rooms: [{ name: 'A12', campus: 'NATION1' }], ...extra,
+    });
+    let courses = [
+        course(1, 'Droit *civil*', '2026-12-14T08:00:00Z'), course(2, 'Réseaux', '2026-12-16T08:00:00Z'),
+        course(3, 'Anglais', '2026-12-14T13:00:00Z', { type: 'Cours' }), course(4, 'Lointain', '2027-01-20T08:00:00Z'),
+    ];
+    const reads = [];
+    globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('oauth')) return login();
+        if (u.includes('/me/years')) return json(200, { result: [2026] });
+        if (u.includes('/projects') || u.includes('/practicals')) return new Response(null, { status: 204 });
+        if (!u.includes('/agenda')) throw new Error(`fetch inattendu : ${u}`);
+        reads.push(u);
+        const [start, end] = ['start', 'end'].map((k) => Number(new URL(u).searchParams.get(k)));
+        return json(200, { result: courses.filter((c) => c.start_date >= start && c.start_date <= end) });
+    };
+
+    await box.at('2026-12-06T12:00:00Z');
+    assert.strictEqual(reads.length, 1, 'l\'agenda est lu pour les examens même quand son alerte est coupée');
+    await box.at('2026-12-06T23:05:00Z');
+    assert.strictEqual(box.sent.length, 0, 'plus d\'une semaine avant, puis en pleine nuit : rien');
+
+    box.failure = new Error('ECONNRESET');
+    await box.at('2026-12-07T08:05:00Z');
+    box.failure = null;
+    await box.at('2026-12-07T09:10:00Z');
+    assert.strictEqual(box.sent.length, 1, 'panne de Discord : reparti à la lecture suivante');
+    assert.strictEqual(box.embed(0).title, '🎓 2 examens à venir');
+    assert.match(box.embed(0).description, /^\*\*Droit \\\*civil\\\*\*\*\n🗓️ <t:\d+:F> – <t:\d+:t> \(<t:\d+:R>\)\n📍 A12 \(.+\)\n\n\*\*Réseaux\*\*/);
+    assert.doesNotMatch(box.embed(0).description, /Anglais|Lointain/);
+    assert.doesNotMatch(JSON.stringify(store.loadData().alerts.x1), /civil|examen\|/, 'rien en clair');
+
+    for (const day of ['08', '09', '12']) await box.at(`2026-12-${day}T10:00:00Z`);
+    assert.strictEqual(box.sent.length, 1, 'une seule annonce pour toute la session');
+
+    // La veille du premier, un troisième vient d'être ajouté pour le jour même.
+    courses.push(course(5, 'Rattrapage', '2026-12-13T15:00:00Z'));
+    await box.at('2026-12-13T10:00:00Z');
+    assert.strictEqual(box.sent.length, 2);
+    assert.strictEqual(box.embed(1).title, '🎓 2 examens d\'ici demain');
+    assert.match(box.embed(1).description, /^\*\*Rattrapage[^]*\*\*Droit/);
+    await box.at('2026-12-13T14:00:00Z');
+    await box.at('2026-12-15T10:00:00Z');
+    assert.deepStrictEqual(box.sent.map((p) => p.embeds.map((e) => e.data.title)).slice(2), [['🎓 Examen demain']]);
+
+    // Rappels coupés : l'agenda n'est plus lu.
+    register('x1', OFF);
+    const before = reads.length;
+    await box.at('2026-12-15T14:00:00Z');
+    assert.strictEqual(reads.length, before);
 });
 
 test('événements : premier passage silencieux, annonce le soir, puis rappel avant la fin des inscriptions', async (t) => {

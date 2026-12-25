@@ -1140,6 +1140,60 @@ test('notes : simulateur de la moyenne générale, au même calcul que le serveu
     assert.ok(!page.button('Simuler ma moyenne'));
 });
 
+test('notes : évolution des moyennes, une année lue à la fois et seulement à l\'ouverture', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    const { getCurrentYear } = dist('utils/schoolYear.js');
+    const year = Number(getCurrentYear());
+    const row = (semester, marks) => ({ course: 'T1 - Algo', trimester_name: `Semestre ${semester}`, ects: '4', ...marks });
+    const grades = {
+        [year - 2]: [row(1, { average: 9.5 }), row(2, { average: 12 })],
+        [year - 1]: [row(1, { average: 14.25 }), row(2, {})], // second semestre jamais noté
+        [year]: [row(1, { ccaverage: 11, grades: [11] })],
+    };
+    let broken = true;
+    mygesMock([
+        ['/me/years', () => json(200, { result: [year - 2, year - 1, year] })],
+        ['/grades', (url) => {
+            const asked = Number(url.match(/\/me\/(\d+)\/grades/)[1]);
+            return asked === year - 2 && broken ? json(403, {}) : json(200, { result: grades[asked] });
+        }],
+    ]);
+    const page = browser();
+    await page.settle();
+    await page.signIn('evolution', 'bon');
+    await page.go('notes');
+    const block = page.root.all((e) => e.tag === 'details')[0];
+    assert.match(block.textContent, /Évolution de tes moyennes/);
+    const reads = () => page.requests.filter((url) => url.startsWith('/api/notes'));
+    assert.deepStrictEqual(reads(), ['/api/notes'], 'fermé : les autres années ne sont pas lues');
+
+    const toggle = async (open) => { block.open = open; await block.fire('toggle', { currentTarget: block }); await page.settle(); };
+    const label = (y) => `${y}-${y + 1}`;
+    await toggle(true);
+    assert.match(block.textContent, new RegExp(`Lecture impossible pour ${label(year - 2)}\\.`));
+    assert.strictEqual(block.all((e) => e.tag === 'circle' && e.attrs.class.startsWith('curve-dot')).length, 2, 'les années lues sont tracées quand même');
+
+    // Rouvert : l'année manquante est relue.
+    broken = false;
+    await toggle(false);
+    await toggle(true);
+    const dots = block.all((e) => e.tag === 'circle' && e.attrs.class.startsWith('curve-dot'));
+    assert.deepStrictEqual(dots.map((e) => e.attrs.class), ['curve-dot low', 'curve-dot', 'curve-dot', 'curve-dot provisional']);
+    const heights = dots.map((e) => Number(e.attrs.cy));
+    assert.ok(heights[2] < heights[1] && heights[1] < heights[3] && heights[3] < heights[0], 'plus haut = meilleure moyenne');
+    assert.ok(heights.every((y) => y >= 24 && y <= 126), 'dans le cadre');
+    assert.deepStrictEqual(block.all((e) => e.tag === 'text').map((e) => e.textContent), ['14,25', '9,50', '11,00'], 'la plus haute, la plus basse et la dernière');
+    const list = block.all((e) => e.className === 'curve-list')[0].textContent;
+    assert.match(list, new RegExp(`${label(year - 2)}.*Semestre 1 : 9,50.*Semestre 2 : 12,00.*${label(year)}.*Semestre 1 : 11,00 \\(provisoire\\)`));
+
+    // Complète : rouvrir ne relit plus rien.
+    const count = reads().length;
+    await toggle(false);
+    await toggle(true);
+    assert.strictEqual(reads().length, count);
+});
+
 test('impression : un bouton sur l\'agenda et les notes, et une mention réservée au papier', async (t) => {
     t.mock.method(console, 'log', () => {});
     mygesMock();

@@ -72,6 +72,31 @@ ce qui rattrape un envoi par SFTP. Il signale aussi une copie
 `saved_data.json.bak-avant-scrypt` restante, à supprimer : elle n'est pas effacée
 par `/logout`.
 
+## Copies de secours
+
+Le bot copie `saved_data.json` une fois par jour, à côté du fichier, sous le nom
+`saved_data.json.copie-AAAA-MM-JJ` (mode 600). Il garde les trois dernières copies.
+
+- Elles rattrapent un fichier effacé ou abîmé, **pas la perte du disque ni du serveur**.
+  Pour cela, copie-les ailleurs, sans y mettre `ENCRYPTION_KEY` (voir l'avertissement
+  ci-dessus). `/logout` n'efface rien dans ces copies-là : ne les garde pas longtemps.
+- Sur le serveur, `/logout` retire aussitôt l'utilisateur de toutes les copies. Un mot de passe
+  remplacé par un nouveau `/login`, lui, y reste chiffré jusqu'à leur effacement, trois
+  jours au plus tant que le bot tourne.
+- Sans aucun compte enregistré, aucune copie n'est faite : un bot reparti de zéro n'écrase
+  pas les bonnes.
+
+**Restaurer**, dans cet ordre :
+
+1. Arrêter le bot. En marche, il réécrirait le fichier avec ce qu'il a en mémoire.
+2. Mettre de côté le `saved_data.json` abîmé, s'il existe encore.
+3. Copier la copie choisie sous le nom `saved_data.json`, avec le même propriétaire et le
+   mode 600.
+4. Relancer le bot, avec la même `ENCRYPTION_KEY`. Sans elle, la copie est illisible.
+
+Ce qui a changé depuis la copie est perdu : nouveaux comptes, réglages, liens d'agenda.
+Quelques alertes déjà reçues peuvent repartir.
+
 ## Chiffrement des identifiants (v3.4)
 
 La clé de chiffrement n'est plus `ENCRYPTION_KEY` telle quelle mais une clé
@@ -96,7 +121,11 @@ lecture MyGes par heure et par personne) :
 - les **nouvelles notes** → MP (premier passage silencieux : l'historique n'est pas envoyé) ;
 - les **nouvelles absences** → MP (premier passage silencieux, lui aussi) ;
 - les **échéances de projets et de TP** → MP 24 h puis 2 h avant, et une semaine avant à
-  qui n'a pas encore de groupe, quand le choix est libre (à partir de 9 h) ;
+  qui n'a pas encore de groupe, quand le choix est libre (à partir de 9 h). Le rappel dit
+  combien de fichiers le groupe a déjà déposés, d'après la dernière lecture de MyGes ;
+- les **examens** de l'agenda → MP une semaine avant (un seul pour toute la session, avec les
+  examens des 14 jours à venir), puis la veille de chacun, à partir de 9 h. Ils suivent le
+  réglage des rappels de rendus ;
 - les **changements d'agenda** sur la semaine à venir (cours annulé, déplacé,
   ajouté, changement de salle) → MP (premier passage silencieux, lui aussi) ;
 - les **nouveaux supports de cours** → MP, vérifiés une fois par jour après 18 h (une

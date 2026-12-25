@@ -265,7 +265,11 @@ dialog::backdrop { background: rgb(10 12 15 / .5); }
 .facts dt { color: var(--muted); font-size: var(--fs-sm); padding-top: 2px; }
 .facts dd { overflow-wrap: anywhere; white-space: pre-line; }
 .sessions { margin: 8px 0 0; padding-left: 1.5rem; display: grid; gap: 4px; }
-summary { min-height: var(--control); display: flex; align-items: center; cursor: pointer; font-weight: 600; }
+summary { min-height: var(--control); display: flex; align-items: center; gap: 10px; cursor: pointer; font-weight: 600; }
+/* `display: flex` efface le triangle du navigateur : sans chevron, rien ne dirait qu'un bloc se déplie. */
+summary::-webkit-details-marker { display: none; }
+summary::before { content: ""; flex: none; width: 8px; height: 8px; margin-left: 2px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+details[open] > summary::before { transform: translateY(-2px) rotate(45deg); }
 
 /* Accueil */
 .home, .column { display: grid; gap: var(--section-gap); align-content: start; min-width: 0; }
@@ -634,6 +638,30 @@ dialog.viewer::backdrop { background: var(--viewer-bg); }
 .strip-legend .dot.low { background: var(--danger); }
 .strip-legend .dot.provisional { background: var(--surface); }
 .strip-general-key { display: inline-block; width: 2px; height: 14px; background: var(--text); }
+
+/* Évolution des moyennes : positions en % et en px, donc nette à toute largeur. */
+.curve { margin: 0; display: grid; gap: 8px; min-width: 0; }
+.curve-plot { position: relative; padding-left: 24px; }
+.curve-plot svg { display: block; width: 100%; overflow: visible; }
+.curve-ten { position: absolute; left: 0; top: var(--top); transform: translateY(-50%); font-size: var(--fs-xs); font-weight: 600; color: var(--danger); }
+.curve-limit { stroke: var(--danger); stroke-width: 1; stroke-dasharray: 5 4; }
+.curve-line { stroke: var(--accent); stroke-width: 2; stroke-linecap: round; }
+.curve-dot { fill: var(--accent); stroke: var(--surface); stroke-width: 2; }
+.curve-dot.low { fill: var(--danger); }
+.curve-dot.provisional { fill: var(--surface); stroke: var(--accent); }
+.curve-dot.low.provisional { stroke: var(--danger); }
+.curve-hit { fill: transparent; }
+/* Contour de la couleur du fond : la valeur reste lisible par-dessus le repère à 10. */
+.curve-value { fill: var(--text); font-size: var(--fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; stroke: var(--surface); stroke-width: 4px; paint-order: stroke; }
+.curve-axis { display: flex; font-size: var(--fs-xs); color: var(--muted); }
+.curve-axis > div { flex: var(--periods) 1 0; min-width: 0; }
+.curve-periods { display: flex; }
+.curve-periods > span { flex: 1 1 0; min-width: 0; text-align: center; }
+/* Un filet par année regroupe ses périodes. */
+.curve-year { display: flex; justify-content: center; margin: 4px 3px 0; padding-top: 2px; border-top: 1px solid var(--line-strong); white-space: nowrap; }
+.curve-list { max-width: 28rem; }
+.curve-list > li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: var(--fs-sm); }
+.curve-list .num > span { display: block; text-align: right; }
 
 .subjects { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .subjects > li + li { border-top: 1px solid var(--line); }

@@ -4,6 +4,7 @@
 //  • un MP dès qu'une nouvelle absence y est enregistrée ;
 //  • un MP la veille (24 h avant) et 2 h avant chaque échéance de projet ou de TP, et
 //    une semaine avant à qui n'a pas encore choisi son groupe ;
+//  • un MP une semaine avant les examens, puis la veille de chacun ;
 //  • un MP quand un cours de la semaine à venir est annulé, déplacé, ajouté ou
 //    change de salle ;
 //  • un MP le soir quand un support de cours a été déposé dans une de ses matières ;
@@ -20,7 +21,7 @@ import { MyGesError } from '../myges/errors';
 import { addDays, dayKey } from '../utils/datePicker';
 import { DmResult, sendDM } from '../utils/dm';
 import { courseSources, toDocuments } from '../utils/documents';
-import { courseName, coursePlace, discordDeadline, getCourseIcon, groupChoiceOpen, hasDeadlineTime, ownGroup, snippet } from '../utils/format';
+import { courseName, coursePlace, discordDeadline, getCourseIcon, groupChoiceOpen, groupFiles, hasDeadlineTime, ownGroup, snippet } from '../utils/format';
 import { toSubject } from '../utils/grades';
 import { log, logError } from '../utils/logger';
 import { md } from '../utils/markdown';
@@ -48,7 +49,10 @@ export const REMINDER_THRESHOLDS = [
 // Sans groupe : prévenu une semaine avant, quand il reste le temps d'en trouver un.
 const GROUP_NOTICE_MS = 7 * 24 * HOUR;
 // Un rendu à 23 h 59 ferait partir ce rappel, qui n'a rien d'urgent, en pleine nuit.
-const GROUP_NOTICE_HOUR = 9;
+// Vaut aussi pour les rappels d'examen.
+const DAYTIME_HOUR = 9;
+// Les examens se suivent : le rappel d'une semaine avant donne aussi ceux de la semaine d'après.
+const EXAM_WINDOW_DAYS = 14;
 
 const FOOTER = { text: 'Désactiver ces MP : /alertes' };
 
@@ -280,12 +284,18 @@ export interface Deadline {
     course: string;
     type: string;
     desc: string;
+    /** Fichiers déjà déposés par le groupe de l'étudiant ; null si on ne peut pas le dire. */
+    deposits: number | null;
 }
 
-/** Échéances à venir de tous les projets (étapes, ou fin de projet à défaut). */
-export function upcomingDeadlines(projects: any[], now: number): Deadline[] {
+/**
+ * Échéances à venir de tous les projets (étapes, ou fin de projet à défaut).
+ * `uid` : l'identifiant MyGES de l'étudiant, sans lequel ses dépôts restent inconnus.
+ */
+export function upcomingDeadlines(projects: any[], now: number, uid: number | null = null): Deadline[] {
     const out: Deadline[] = [];
     for (const p of projects) {
+        const group = ownGroup(p, uid);
         const project = String(p?.name || 'Projet');
         const course = String(p?.course_name || '');
         const steps: any[] = Array.isArray(p?.steps) && p.steps.length
@@ -301,6 +311,7 @@ export function upcomingDeadlines(projects: any[], now: number): Deadline[] {
                 course,
                 type: String(s?.psp_type || 'Étape'),
                 desc: snippet(s?.psp_desc || '', 200),
+                deposits: group && s?.psp_id !== 'fin' ? groupFiles(s, group).length : null,
             });
         }
     }
@@ -324,7 +335,8 @@ export function dueReminders(deadlines: Deadline[], now: number, reminded: Recor
     return out;
 }
 
-function reminderEmbed(d: Deadline, threshold: (typeof REMINDER_THRESHOLDS)[number]): EmbedBuilder {
+/** `readAt` : date de la lecture de MyGES dont vient l'état du dépôt. */
+function reminderEmbed(d: Deadline, threshold: (typeof REMINDER_THRESHOLDS)[number], readAt: number): EmbedBuilder {
     const ts = Math.floor(d.at / 1000);
     const embed = new EmbedBuilder()
         .setTitle(threshold.title)
@@ -335,8 +347,31 @@ function reminderEmbed(d: Deadline, threshold: (typeof REMINDER_THRESHOLDS)[numb
             { name: '🗓️ Échéance', value: `${hasDeadlineTime(d.at) ? `<t:${ts}:F>` : `<t:${ts}:D>`} (<t:${ts}:R>)`, inline: true },
         )
         .setFooter(FOOTER);
+    if (d.deposits !== null) {
+        const seen = `sur MyGES (vu <t:${Math.floor(readAt / 1000)}:R>)`;
+        // Toutes les étapes n'attendent pas un fichier, et MyGES ne dit pas lesquelles.
+        embed.addFields({
+            name: '📤 Dépôt',
+            value: d.deposits > 0
+                ? `✅ ${d.deposits} fichier${d.deposits > 1 ? 's' : ''} de ton groupe ${seen}.`
+                : `Aucun fichier de ton groupe ${seen}. C'est normal si cette étape n'attend pas de dépôt.`,
+        });
+    }
     if (d.desc) embed.addFields({ name: '📝 Consigne', value: md(d.desc).slice(0, 1024) });
     return embed;
+}
+
+/** Les échéances, avec l'état du dépôt quand l'une d'elles va faire l'objet d'un rappel avant la prochaine lecture. */
+async function readDeadlines(userId: string, token: GesAuthenticationToken, projects: any[], now: number): Promise<Deadline[]> {
+    const deadlines = upcomingDeadlines(projects, now);
+    if (!deadlines.some((d) => d.at - now <= REMINDER_THRESHOLDS[0].ms + REFRESH_MS + PERSONAL_CHECK_INTERVAL)) return deadlines;
+    try {
+        return upcomingDeadlines(projects, now, await getUid(userId, token));
+    } catch (e) {
+        // Le rappel compte plus que l'état du dépôt : il part sans.
+        logError('ALERTES', `${userId} : dépôts non vérifiés :`, e);
+        return deadlines;
+    }
 }
 
 /** Le prochain rendu de chaque projet à moins d'une semaine, si les étudiants y choisissent eux-mêmes leur groupe. */
@@ -349,7 +384,7 @@ export function groupDeadlines(projects: any[], now: number): { project: any; de
 
 /** Ceux de ces rendus pour lesquels l'étudiant n'a pas encore de groupe. */
 async function missingGroups(userId: string, token: GesAuthenticationToken, projects: any[], now: number): Promise<Deadline[]> {
-    if (new Date(now).getHours() < GROUP_NOTICE_HOUR) return [];
+    if (new Date(now).getHours() < DAYTIME_HOUR) return [];
     const open = groupDeadlines(projects, now);
     if (!open.length) return [];
     try {
@@ -387,6 +422,11 @@ function readReminded(alerts: UserAlerts): Record<string, number> {
     }
 }
 
+function writeReminded(alerts: UserAlerts, reminded: Record<string, number>) {
+    alerts.remindedSnapshot = encrypt(JSON.stringify(reminded));
+    delete alerts.reminded;
+}
+
 /** Envoie les rappels arrivés à échéance. Vrai si l'état a changé. */
 async function checkReminders(check: UserCheck, token: GesAuthenticationToken | null): Promise<boolean> {
     const { userId, alerts, memo, current } = check;
@@ -396,7 +436,7 @@ async function checkReminders(check: UserCheck, token: GesAuthenticationToken | 
     if (token && (!memo.projects || now - memo.projects.at >= REFRESH_MS)) {
         try {
             const projects = await getAssignments(userId, token, await getCurrentYearFor(userId, token));
-            memo.projects = { at: now, deadlines: upcomingDeadlines(projects, now) };
+            memo.projects = { at: now, deadlines: await readDeadlines(userId, token, projects, now) };
             groupless = await missingGroups(userId, token, projects, now);
         } catch (e) {
             if (!memo.projects) throw e;
@@ -421,19 +461,17 @@ async function checkReminders(check: UserCheck, token: GesAuthenticationToken | 
     for (const r of due) reminded[r.id] = r.deadline.at;
     groupless = groupless.filter((d) => !reminded[groupKey(d)]);
     for (const d of groupless) reminded[groupKey(d)] = d.at;
-    if (changed || due.length || groupless.length) {
-        alerts.remindedSnapshot = encrypt(JSON.stringify(reminded));
-        delete alerts.reminded;
-    }
+    if (changed || due.length || groupless.length) writeReminded(alerts, reminded);
     if (!due.length && !groupless.length) return changed;
 
-    // Un MP accepte jusqu'à 10 embeds.
+    const readAt = memo.projects.at;
     const marked = alerts.remindedSnapshot;
     let sent = 0;
     let retry = false;
-    for (let i = 0; i < due.length; i += 10) {
-        const batch = due.slice(i, i + 10);
-        const result = await notify(check, { embeds: batch.map((r) => reminderEmbed(r.deadline, r.threshold)) });
+    // Discord limite un MP à 6 000 caractères, tous embeds compris.
+    for (let i = 0; i < due.length; i += 5) {
+        const batch = due.slice(i, i + 5);
+        const result = await notify(check, { embeds: batch.map((r) => reminderEmbed(r.deadline, r.threshold, readAt)) });
         if (result === 'sent') sent += batch.length;
         if (result !== 'transient') continue;
         // Panne de Discord : ces rappels repartiront au passage suivant, dans un quart d'heure.
@@ -448,7 +486,7 @@ async function checkReminders(check: UserCheck, token: GesAuthenticationToken | 
             retry = true;
         }
     }
-    if (retry && alerts.remindedSnapshot === marked) alerts.remindedSnapshot = encrypt(JSON.stringify(reminded));
+    if (retry && alerts.remindedSnapshot === marked) writeReminded(alerts, reminded);
     if (sent) log('ALERTES', `${userId} : ${sent} rappel(s) de rendu envoyé(s) en MP.`);
     return true;
 }
@@ -583,14 +621,73 @@ function sameSnapshot(next: AgendaSnapshot, previous: AgendaSnapshot | null, now
     return JSON.stringify(Object.fromEntries(upcoming)) === JSON.stringify(next.courses);
 }
 
-/** Signale les changements d'agenda et envoie le programme du jour. Vrai si l'état a changé. */
+/** Examens de l'agenda qui n'ont pas commencé, du plus proche au plus lointain. */
+export function upcomingExams(courses: any[], now: number) {
+    return courses
+        .filter((c) => c?.type === 'Examen' && Number(c?.start_date) > now && Number.isFinite(Number(c?.end_date)))
+        .map((c) => {
+            const exam: SeenCourse = { name: courseName(c), start: Number(c.start_date), end: Number(c.end_date), place: coursePlace(c) };
+            return { ...exam, key: `examen|${c.reservation_id ?? `${exam.name}|${exam.start}`}` };
+        })
+        .sort((a, b) => a.start - b.start);
+}
+
+function examsEmbed(title: string, color: number, exams: SeenCourse[]): EmbedBuilder {
+    const blocks = exams.map((e) => [
+        `**${md(e.name)}**`,
+        `🗓️ ${slot(e)} (<t:${Math.floor(e.start / 1000)}:R>)`,
+        e.place && `📍 ${md(e.place)}`,
+    ].filter(Boolean).join('\n'));
+    return new EmbedBuilder()
+        .setTitle(title)
+        // Deux embeds au plus par MP, que Discord limite à 6 000 caractères.
+        .setDescription(blocks.join('\n\n').slice(0, 2800))
+        .setColor(color)
+        .setFooter({ text: `Salles à vérifier avec /agenda · ${FOOTER.text}` });
+}
+
+/** Rappelle les examens, une semaine avant puis la veille. Vrai si l'état a changé. */
+async function checkExams(check: UserCheck, courses: any[], now: number): Promise<boolean> {
+    const { userId, alerts } = check;
+    if (new Date(now).getHours() < DAYTIME_HOUR) return false;
+    const reminded = readReminded(alerts);
+    const exams = upcomingExams(courses, now);
+    const eveKey = (e: { key: string }) => `${e.key}|veille`;
+    const weekKey = (e: { key: string }) => `${e.key}|semaine`;
+
+    // « Demain », et aujourd'hui pour un examen ajouté au dernier moment.
+    const eve = exams.filter((e) => e.start < midnight(now, 2) && !reminded[eveKey(e)]);
+    // Un seul MP pour toute une session d'examens, et non un par épreuve.
+    const unseen = exams.filter((e) => !eve.includes(e) && !reminded[weekKey(e)]);
+    const week = unseen.some((e) => e.start < midnight(now, 8)) ? unseen : [];
+    if (!eve.length && !week.length) return false;
+
+    const marks = [...eve.flatMap((e) => [[eveKey(e), e.start], [weekKey(e), e.start]] as const), ...week.map((e) => [weekKey(e), e.start] as const)];
+    writeReminded(alerts, { ...reminded, ...Object.fromEntries(marks) });
+    const marked = alerts.remindedSnapshot;
+
+    const embeds: EmbedBuilder[] = [];
+    if (eve.length) {
+        const tomorrow = midnight(now, 1);
+        const when = eve[0].start >= tomorrow ? 'demain' : eve[eve.length - 1].start < tomorrow ? 'aujourd\'hui' : 'd\'ici demain';
+        embeds.push(examsEmbed(eve.length > 1 ? `🎓 ${eve.length} examens ${when}` : `🎓 Examen ${when}`, 0xe74c3c, eve));
+    }
+    if (week.length) embeds.push(examsEmbed(week.length > 1 ? `🎓 ${week.length} examens à venir` : '🎓 Examen à venir', 0xe67e22, week));
+    const result = await notify(check, { embeds, components: openButton('agenda') });
+    if (result === 'sent') log('ALERTES', `${userId} : ${eve.length + week.length} examen(s) rappelé(s) en MP.`);
+    // Panne de Discord : la prochaine lecture de l'agenda les retrouvera.
+    if (result === 'transient' && alerts.remindedSnapshot === marked) writeReminded(alerts, reminded);
+    return true;
+}
+
+/** Signale les changements d'agenda, rappelle les examens et envoie le programme du jour. Vrai si l'état a changé. */
 async function checkAgenda(check: UserCheck, token: GesAuthenticationToken): Promise<boolean> {
     const { userId, alerts, memo, current } = check;
     const now = Date.now();
     // Bornes calées sur minuit : stables toute la journée, ce qui évite de
     // réécrire la lecture mémorisée à chaque passage.
     const until = midnight(now, 8);
-    const courses = await getTimetable(userId, token, new Date(midnight(now)), new Date(until));
+    const courses = await getTimetable(userId, token, new Date(midnight(now)), new Date(midnight(now, alerts.reminders ? EXAM_WINDOW_DAYS + 1 : 8)));
     memo.agendaAt = now;
     if (!current()) return false;
 
@@ -632,6 +729,7 @@ async function checkAgenda(check: UserCheck, token: GesAuthenticationToken): Pro
         if (result === 'sent') log('ALERTES', `${userId} : programme du jour envoyé en MP (${today.length} cours).`);
         if (result === 'transient' && alerts.digestSentOn === sentOn) delete alerts.digestSentOn; // réessayé au passage suivant
     }
+    if (alerts.reminders && current() && (await checkExams(check, courses, now))) changed = true;
     return changed || changes.length > 0 || today.length > 0;
 }
 
@@ -877,7 +975,8 @@ async function checkAllUsers(client: Client) {
         const wantsGrades = alerts.grades && now - memo.gradesAt >= refresh;
         const wantsAbsences = alerts.absences && now - memo.absencesAt >= refresh;
         const projectsStale = now - (memo.projects?.at ?? 0) >= refresh;
-        const wantsAgenda = (alerts.agenda && now - memo.agendaAt >= refresh) || digestDue(alerts, now);
+        // L'agenda sert aussi aux rappels d'examen.
+        const wantsAgenda = ((alerts.agenda || alerts.reminders) && now - memo.agendaAt >= refresh) || digestDue(alerts, now);
         const wantsDocuments = alerts.documents && eveningDue(alerts.documentsCheckedOn, now);
         const wantsEvents = alerts.events && eveningDue(alerts.eventsCheckedOn, now);
         if (!wantsGrades && !wantsAbsences && !alerts.reminders && !wantsAgenda && !wantsDocuments && !wantsEvents) continue;

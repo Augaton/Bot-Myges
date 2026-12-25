@@ -71,18 +71,15 @@ const ICONS = {
   alert: 'M12 3l10 18H2zM12 10v5M12 18h.01',
 };
 
-/** Icône en SVG, construite nœud par nœud : le CSP du panel interdit le style en ligne. */
-function icon(name) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('class', 'ic');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', ICONS[name]);
-  svg.append(path);
-  return svg;
+/** Comme h(), pour un dessin SVG : construit nœud par nœud, sans style en ligne, que le CSP interdit. */
+function svg(tag, attributes, ...children) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [name, value] of Object.entries(attributes)) el.setAttribute(name, value);
+  el.append(...children);
+  return el;
 }
+
+const icon = (name) => svg('svg', { class: 'ic', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: ICONS[name] }));
 
 class ApiError extends Error {
   constructor(status, message) {
@@ -1314,10 +1311,98 @@ async function yearField() {
   return h('div', {}, h('label', { for: 'annee' }, 'Année'), select);
 }
 
+// Hauteur du dessin, et marge qui laisse la place des valeurs au-dessus et au-dessous.
+const CURVE_HEIGHT = 150;
+const CURVE_MARGIN = 24;
+/** « Semestre 1 » devient « S1 » sous la courbe ; le nom entier est écrit dans la liste. */
+const shortPeriod = (name) => name.replace(/^\s*(\p{L})\D*(\d+).*$/u, '$1$2').slice(0, 4);
+
+/**
+ * Courbe des moyennes générales, une période après l'autre. Toutes les valeurs sont écrites
+ * dans la liste dessous : le dessin est masqué aux lecteurs d'écran.
+ */
+function averageCurve(points) {
+  const values = points.map((p) => p.value);
+  // Cadrée sur les moyennes, repère à 10 compris : de 0 à 20, les écarts se verraient à peine.
+  const bottom = Math.floor(Math.min(10, ...values));
+  const top = Math.max(bottom + 2, Math.ceil(Math.max(10, ...values)));
+  const x = (i) => `${100 * (i + 0.5) / points.length}%`;
+  const y = (value) => (CURVE_MARGIN + (top - value) / (top - bottom) * (CURVE_HEIGHT - 2 * CURVE_MARGIN)).toFixed(1);
+  const last = points.length - 1;
+  const lowest = values.indexOf(Math.min(...values));
+  const highest = values.indexOf(Math.max(...values));
+  // Seules la dernière valeur et les deux extrêmes sont écrites, du côté où la courbe ne passe pas.
+  const labels = [...new Set([highest, lowest, last])].map((i) => {
+    const below = i !== highest && (i === lowest || values[i] < values[i - 1]);
+    return svg('text', { class: 'curve-value', x: x(i), y: Number(y(values[i])) + (below ? 21 : -11), 'text-anchor': 'middle' }, grade(values[i]));
+  });
+  const byYear = new Map();
+  for (const p of points) byYear.set(p.year, [...(byYear.get(p.year) ?? []), p]);
+  const years = [...byYear];
+  return h('div', { class: 'stack' },
+    h('figure', { class: 'curve' },
+      h('figcaption', { class: 'muted small' }, 'Ta moyenne générale à chaque période, sur 20'),
+      h('div', { class: 'curve-plot', 'aria-hidden': 'true' },
+        withVars(h('span', { class: 'curve-ten' }, '10'), { '--top': `${y(10)}px` }),
+        svg('svg', { height: CURVE_HEIGHT },
+          svg('line', { class: 'curve-limit', x1: '0', x2: '100%', y1: y(10), y2: y(10) }),
+          ...points.slice(1).map((p, i) => svg('line', { class: 'curve-line', x1: x(i), y1: y(values[i]), x2: x(i + 1), y2: y(p.value) })),
+          ...points.map((p, i) => svg('g', {},
+            svg('title', {}, `${yearLabel(p.year)}, ${p.name} : ${grade(p.value)}`),
+            svg('circle', { class: 'curve-hit', cx: x(i), cy: y(p.value), r: 14 }),
+            svg('circle', { class: `curve-dot${p.value < 10 ? ' low' : ''}${p.provisional ? ' provisional' : ''}`, cx: x(i), cy: y(p.value), r: 6 }))),
+          ...labels),
+        h('div', { class: 'curve-axis' }, years.map(([year, periods]) => withVars(h('div', {},
+          h('div', { class: 'curve-periods' }, periods.map((p) => h('span', {}, shortPeriod(p.name)))),
+          h('div', { class: 'curve-year' }, h('span', {}, `${year.slice(2)}-${String(Number(year) + 1).slice(2)}`))), { '--periods': periods.length })))),
+      points.some((p) => p.provisional) && h('p', { class: 'strip-legend muted small', 'aria-hidden': 'true' },
+        h('span', {}, h('span', { class: 'dot provisional' }), 'provisoire, il manque encore des moyennes'))),
+    h('ul', { class: 'curve-list' }, years.map(([year, periods]) => h('li', {},
+      h('span', { class: 'name' }, yearLabel(year)),
+      h('span', { class: 'num' }, periods.map((p) => h('span', {}, `${p.name} : ${grade(p.value)}${p.provisional ? ' (provisoire)' : ''}`)))))));
+}
+
+/**
+ * « Évolution de tes moyennes », ou null si MyGES ne connaît qu'une année. Les autres années
+ * ne sont lues qu'à l'ouverture, une par une : peu d'étudiants la regardent à chaque visite.
+ */
+async function averageHistory() {
+  const { current, years } = await load('/api/annees').catch(() => ({ years: [] }));
+  if (years.length < 2) return null;
+  const zone = h('div', { class: 'stack' });
+  let state = '';
+  const fill = async () => {
+    state = 'lecture';
+    zone.replaceChildren(h('p', { class: 'muted', role: 'status' }, 'Chargement de tes années…'));
+    const points = [];
+    const missing = [];
+    for (const year of [...years].sort()) {
+      try {
+        for (const semester of await load(year === current ? '/api/notes' : `/api/notes?year=${year}`)) {
+          const value = semester.average ?? semester.provisional;
+          // Une année passée ne bouge plus, même si une matière y est restée sans moyenne.
+          const provisional = year === current && semester.subjects.some((subject) => subject.average === null);
+          if (value !== null) points.push({ year, name: semester.name, value, provisional });
+        }
+      } catch (e) {
+        if (e.status === 401) return; // l'écran de connexion a pris la place
+        missing.push(yearLabel(year));
+      }
+    }
+    state = missing.length ? '' : 'prêt';
+    zone.replaceChildren(...[
+      missing.length > 0 && h('p', { class: 'muted small', role: 'alert' }, `Lecture impossible pour ${missing.join(', ')}. Referme puis rouvre ce bloc pour réessayer.`),
+      points.length > 1 ? averageCurve(points) : h('p', { class: 'muted' }, 'Il faut au moins deux périodes notées pour tracer une courbe.'),
+    ].filter(Boolean));
+  };
+  return h('details', { class: 'done', ontoggle: (e) => { if (e.currentTarget.open && !state) fill(); } }, h('summary', {}, 'Évolution de tes moyennes'), zone);
+}
+
 async function notesView() {
   const picker = await yearField();
   const semesters = await load(withYear('/api/notes'));
-  if (!semesters.length) return [picker && h('div', { class: 'filters' }, picker), empty(schoolYear ? `Aucune note en ${yearLabel(schoolYear)}.` : 'Aucune note pour le moment.')];
+  const evolution = await averageHistory();
+  if (!semesters.length) return [picker && h('div', { class: 'filters' }, picker), evolution, empty(schoolYear ? `Aucune note en ${yearLabel(schoolYear)}.` : 'Aucune note pour le moment.')];
 
   let selected = semesters.at(-1);
   const holder = h('div', { class: 'column' });
@@ -1331,6 +1416,7 @@ async function notesView() {
       // Une année passée, ou une période entièrement notée, n'a plus rien à simuler.
       !schoolYear && subjects.some((subject) => subject.average === null) && h('div', { class: 'toolbar' },
         h('button', { type: 'button', onclick: () => showSimulator(selected) }, 'Simuler ma moyenne')),
+      evolution,
       low.length > 0 && h('section', { class: 'stack' }, h('h2', { class: 'danger' }, `À surveiller (${low.length})`), subjectList(low)),
       others.length > 0 && section(low.length ? `Les autres matières (${others.length})` : `Matières (${others.length})`, subjectList(others)),
     ].filter(Boolean));
