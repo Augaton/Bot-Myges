@@ -9,6 +9,12 @@ export class MyGesError extends Error {
   }
 }
 
+/**
+ * Vrai pour une panne (5xx, 429, réseau coupé), où aucun mot de passe n'a été testé. Un autre
+ * refus (403…) n'en est pas une : on ignore s'il a jugé le mot de passe.
+ */
+export const isOutage = (e: unknown) => !(e instanceof MyGesError) || e.status >= 500 || e.status === 429;
+
 /** Identifiant ou mot de passe refusé par MyGes (à distinguer d'une panne). */
 export class BadCredentialsError extends Error {
   constructor() {

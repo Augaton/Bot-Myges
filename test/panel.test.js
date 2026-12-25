@@ -4,10 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const http = require('node:http');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 const { dist, json, redirect } = require('./helpers');
+const { tempDir } = require('./tmp');
 
 const { createPanel } = dist('panel/app.js');
 const views = dist('panel/views.js');
@@ -80,7 +80,7 @@ async function signIn(username, routes = []) {
 }
 
 test('isolation : le panel ne charge ni Discord, ni le canvas, ni les secrets du bot', () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-env-'));
+    const dir = tempDir('panel-env-');
     const envFile = path.join(dir, '.env');
     fs.writeFileSync(envFile, 'DISCORD_TOKEN=secret-bot\nENCRYPTION_KEY=secret-cle\nPANEL_PORT=4321\nPANEL_TRUST_PROXY=1\n');
     const script = `
@@ -172,7 +172,11 @@ test('seul un compte étudiant entre : un intervenant au bon mot de passe est re
 
 test('rôle illisible car MyGes est en panne : pas de session, message de panne', async (t) => {
     quiet(t);
-    globalThis.fetch = async (url) => (String(url).includes('oauth') ? accepted() : json(503, {}));
+    globalThis.fetch = async (url) => {
+        if (String(url).includes('oauth')) return accepted();
+        // Le profil répond : sinon sa dernière tentative tomberait dans les appels comptés par un test suivant.
+        return String(url).endsWith('/me/profile') ? json(200, { result: {} }) : json(503, {});
+    };
     const res = await call('POST', '/api/login', { body: { username: 'roleko', password: 'x' } });
     assert.strictEqual(res.status, 503);
     assert.strictEqual(res.headers['set-cookie'], undefined);
@@ -547,7 +551,7 @@ test('vues : un examen reste identifiable dans l\'agenda', () => {
 
 test('vues : détail d\'un cours et syllabus, sans champ superflu', () => {
     const [c] = views.coursesView([{ reservation_id: 1, name: 'T1 - Web', start_date: 1000, end_date: 2000, comment: null, rooms: [{ name: 'A', floor: '1er', campus: 'NATION1', latitude: '48' }], discipline: { rc_id: 9, trimester: 'S1', nb_students: 20 } }]);
-    assert.deepStrictEqual(c.rooms, [{ name: 'A', floor: '1er', campus: 'Nation 1' }]);
+    assert.deepStrictEqual(c.rooms, [{ name: 'A', floor: '1er' }]);
     assert.strictEqual(c.rcId, '9');
     assert.strictEqual(c.comment, '');
 
@@ -604,7 +608,7 @@ const hasOpenssl = spawnSync('openssl', ['version']).status === 0;
 
 test('HTTPS intégré : la page et la connexion passent, le certificat se recharge sans redémarrer', { skip: !hasOpenssl }, async (t) => {
     quiet(t);
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-tls-'));
+    const dir = tempDir('panel-tls-');
     const tls = certificate(dir, 'premier');
     const secure = createPanel({ trustProxy: false, tls });
     await new Promise((resolve) => secure.listen(0, '127.0.0.1', resolve));

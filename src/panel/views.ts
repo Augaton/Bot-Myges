@@ -1,8 +1,9 @@
 // Réponses de l'API du panel : seulement ce que l'écran affiche, jamais la réponse
 // brute de MyGes. Tout est du texte : le navigateur l'insère sans l'interpréter.
-import { courseName, coursePlace, formatCampus, fullName, getNextStep, paragraphs, snippet } from '../utils/format';
+import { courseName, coursePlace, fullName, getNextStep, groupChoiceOpen, ownGroup, paragraphs, snippet } from '../utils/format';
 import { generalAverage, toSubject } from '../utils/grades';
 import { campusOf, CourseCampus, REMOTE_CAMPUS } from '../utils/campuses';
+import { dayKey } from '../utils/datePicker';
 
 // Très au-delà de ce qu'un étudiant peut avoir : une réponse démesurée n'occupe pas
 // le serveur, dont le thread principal sert tout le monde.
@@ -36,7 +37,7 @@ export function coursesView(raw: any) {
             type: String(c?.type ?? ''),
             modality: String(c?.modality ?? ''),
             comment: snippet(typeof c?.comment === 'string' ? c.comment : '', 500),
-            rooms: list(c?.rooms).map((r) => ({ name: String(r?.name ?? ''), floor: String(r?.floor ?? ''), campus: formatCampus(String(r?.campus ?? '')) })),
+            rooms: list(c?.rooms).map((r) => ({ name: String(r?.name ?? ''), floor: String(r?.floor ?? '') })),
             period: String(discipline?.trimester ?? ''),
             group: String(discipline?.student_group_name ?? ''),
             students: Number(discipline?.nb_students) || null,
@@ -79,12 +80,6 @@ export function absencesView(raw: any, grades?: any) {
         items,
         subjects,
     };
-}
-
-/** Le groupe de l'étudiant dans ce projet, s'il en a un. */
-function ownGroup(project: any, uid: number | null) {
-    if (uid === null) return null;
-    return list(project?.groups).find((g) => list(g?.project_group_students).some((s) => Number(s?.u_id) === uid)) ?? null;
 }
 
 /**
@@ -181,8 +176,7 @@ export function projectDetail(raw: any, id: string, uid: number | null) {
     if (!p) return null;
     const group = ownGroup(p, uid);
     const groupId = group ? Number(group.project_group_id) : null;
-    // Changer d'équipe n'a de sens qu'en choix libre, tant que le projet est en cours.
-    const changeable = !!getNextStep(p) && /libre/i.test(String(p?.project_type_group ?? ''));
+    const changeable = groupChoiceOpen(p);
     return {
         id,
         rcId: p?.rc_id == null ? '' : String(p.rc_id),
@@ -280,9 +274,7 @@ export function allEventsView(raw: any) {
 export function monthDays(raw: any) {
     const days: Record<string, { count: number; exam: boolean }> = {};
     for (const course of coursesView(raw)) {
-        const d = new Date(course.start);
-        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-        const day = (days[key] ??= { count: 0, exam: false });
+        const day = (days[dayKey(new Date(course.start))] ??= { count: 0, exam: false });
         day.count++;
         if (course.type === 'Examen') day.exam = true;
     }

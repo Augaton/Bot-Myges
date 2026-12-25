@@ -34,7 +34,7 @@
   --fs-xl: 1.5rem;
 }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   :root {
     --bg: #14171b;
     --surface: #1c2026;
@@ -208,7 +208,7 @@ nav a[aria-current="page"] .ic, .plus[data-current] .ic { color: var(--accent); 
 
 /* align-content : sinon les rangées se partagent la hauteur libre, et une page courte
    laisse un grand vide sous le titre. */
-main { padding: 20px 16px calc(88px + env(safe-area-inset-bottom)); display: grid; align-content: start; gap: var(--section-gap); max-width: 46rem; min-width: 0; }
+main { padding: 20px 16px calc(88px + env(safe-area-inset-bottom)); display: grid; align-content: start; gap: var(--section-gap); min-width: 0; }
 
 .stack { display: grid; gap: 8px; min-width: 0; }
 
@@ -258,7 +258,7 @@ dialog.sheet {
   box-shadow: var(--shadow);
 }
 dialog::backdrop { background: rgb(10 12 15 / .5); }
-.sheet-head { position: sticky; top: 0; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.sheet-head { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 12px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
 .sheet-head h2 { font-size: var(--fs-lg); line-height: 1.3; overflow-wrap: anywhere; }
 .sheet-body { padding: 16px; display: grid; gap: 16px; overflow-wrap: anywhere; }
 .facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; }
@@ -389,7 +389,7 @@ dialog.palette[open] { display: flex; flex-direction: column; margin-top: 5.5rem
 
 /* Outils */
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.toolbar button { flex: 1 1 auto; padding: 0 8px; }
+.toolbar button { flex: 1 1 auto; padding: 0 4px; } /* à 360 px, les trois boutons de l'agenda tiennent sur une ligne */
 .tag { font-size: var(--fs-xs); font-weight: 600; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); padding: 0 6px; }
 
 /* Campus : une couleur chacun, la même que sur l'image Discord de /agenda. --c-bar sert
@@ -405,7 +405,7 @@ dialog.palette[open] { display: flex; flex-direction: column; margin-top: 5.5rem
 .c-distanciel { --c-bar: #6b7480; --c-tint: #eef0f3; --c-ink: #4a525c; }
 .c-autre { --c-bar: #747f8d; --c-tint: #eceef2; --c-ink: #4a525c; }
 
-@media (prefers-color-scheme: dark) {
+@media screen and (prefers-color-scheme: dark) {
   .c-nation1 { --c-bar: #6ea2f0; --c-tint: #1d2a40; --c-ink: #a9c8f7; }
   .c-nation2 { --c-bar: #4cc2b4; --c-tint: #173430; --c-ink: #9fe0d7; }
   .c-erard { --c-bar: #e8954f; --c-tint: #3a2a1c; --c-ink: #f5c08f; }
@@ -507,7 +507,7 @@ table { width: 100%; border-collapse: collapse; }
 th, td { padding: var(--row-y) 12px; text-align: left; vertical-align: top; }
 thead th { background: var(--bg); font-size: var(--fs-sm); color: var(--muted); font-weight: 600; }
 tbody tr { border-top: 1px solid var(--line); }
-tbody th { font-weight: 600; overflow-wrap: anywhere; }
+tbody th { font-weight: 600; overflow-wrap: anywhere; hyphens: auto; }
 td.end, th.end { text-align: right; white-space: nowrap; }
 
 /* Explorateur de documents */
@@ -629,7 +629,8 @@ dialog.viewer::backdrop { background: var(--viewer-bg); }
 .strip-scale .ten { position: absolute; left: 50%; transform: translateX(-50%); color: var(--danger); font-weight: 600; }
 .strip-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .strip-legend > span { display: inline-flex; align-items: center; gap: 6px; }
-.strip-legend .dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
+/* Les points de la légende suivent leur mot : la frise, elle, place les siens. */
+.strip-legend .dot { position: static; margin: 0; flex: none; display: inline-block; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
 .strip-legend .dot.low { background: var(--danger); }
 .strip-legend .dot.provisional { background: var(--surface); }
 .strip-general-key { display: inline-block; width: 2px; height: 14px; background: var(--text); }
@@ -664,6 +665,13 @@ button.subject:active { transform: none; }
 .subject-average .name { font-weight: 600; font-size: var(--fs-lg); }
 .subject-average .bar { width: 4.5rem; margin-top: 2px; }
 .subject-ects { display: none; }
+.goal-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+/* Simulateur : le résultat reste visible sous le titre de la fenêtre pendant la saisie. */
+.sim-result { position: sticky; top: calc(var(--control) + 25px); z-index: 1; padding: 8px 0; background: var(--surface); border-bottom: 1px solid var(--line); }
+.sim-total { font-size: var(--fs-xl); font-weight: 600; }
+.rows > li.sim-row { align-items: center; }
+.sim-row label { flex: 1; min-width: 0; margin: 0; font-weight: 400; }
+.sim-row input { flex: none; width: 5.5rem; }
 
 /* Projets */
 .bar.plain::after { display: none; }
@@ -706,6 +714,7 @@ details > .stack { margin-top: 8px; }
 }
 .project-card:hover { border-color: var(--accent); }
 .card-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.card-top .num { flex: none; }
 .card-title { font-size: var(--fs-lg); font-weight: 600; line-height: 1.3; }
 .card-foot { margin-top: auto; padding-top: 8px; display: grid; gap: 2px; }
 .card-foot .bar { margin: 2px 0 6px; }
@@ -721,7 +730,7 @@ details > .stack { margin-top: 8px; }
 .notice-danger strong { color: var(--danger); }
 a.button.danger-link { background: var(--danger); border-color: var(--danger); color: var(--surface); font-weight: 600; }
 
-.deadline-strip { display: grid; gap: 10px; }
+.deadline-strip { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .deadline-strip li { display: flex; gap: 10px; align-items: baseline; min-width: 0; }
 .deadline-strip li::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); transform: translateY(1px); }
 .deadline-strip li.soon::before { background: var(--danger); }
@@ -776,7 +785,8 @@ a.tab[aria-current="page"] { background: var(--accent-soft); border-color: var(-
 .team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); gap: 8px; }
 .team-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow-wrap: anywhere; }
 .team-card.mine { border-color: var(--accent); }
-.team-card .name { font-weight: 600; }
+.team-card .card-top { flex-wrap: wrap; gap: 0 12px; }
+.team-card .name { flex: 1 1 8rem; font-weight: 600; }
 .team-action { margin-top: auto; padding-top: 4px; }
 .team-action button { width: 100%; }
 
@@ -799,7 +809,7 @@ button.day {
   width: 100%;
   height: 100%;
   min-height: 56px;
-  padding: 4px;
+  padding: 4px 2px;
   display: grid;
   align-content: start;
   justify-items: start;
@@ -852,25 +862,23 @@ button.day.today { box-shadow: inset 0 0 0 2px var(--accent); }
   main { padding: 20px 28px 40px; max-width: 72rem; }
   .only-narrow { display: none; }
   .explorer { grid-template-columns: 19rem minmax(0, 1fr); align-items: start; }
+  .recents { grid-column: 1 / -1; }
+  button.day { padding: 4px; }
   .toolbar button { flex: 0 0 auto; padding: 0 12px; }
   .project-page { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
-  /* Frise des échéances : chaque rendu placé selon sa date, étiquettes alternées dessus, dessous. */
-  .deadline-strip { position: relative; display: block; height: 150px; }
-  .deadline-strip::before { content: ""; position: absolute; inset: 74px 0 auto; height: 2px; background: var(--line-strong); }
-  .deadline-strip::after { content: ""; position: absolute; left: 0; top: 62px; width: 2px; height: 26px; background: var(--text); }
-  .deadline-strip li { position: absolute; top: 69px; left: calc(var(--value) * 100%); width: 0; height: 12px; display: block; }
-  .deadline-strip li::before { position: absolute; left: -6px; top: 0; transform: none; }
-  .deadline-strip a { position: absolute; left: -6px; width: 12rem; }
-  .deadline-strip .above a { bottom: 20px; }
-  .deadline-strip .below a { top: 22px; }
-  .deadline-strip .end a { left: auto; right: -6px; text-align: right; }
+  /* Frise des échéances : un point par rendu, placé selon sa date. Les étiquettes suivent dessous,
+     en colonnes : posées près des points, celles de deux rendus proches se recouvraient. */
+  .deadline-strip { position: relative; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 12px 16px; padding-top: 40px; }
+  .deadline-strip::before { content: ""; position: absolute; inset: 13px 0 auto; height: 2px; background: var(--line-strong); }
+  .deadline-strip::after { content: ""; position: absolute; left: 0; top: 1px; width: 2px; height: 26px; background: var(--text); }
+  .deadline-strip li::before { position: absolute; left: calc(var(--value) * (100% - 12px)); top: 8px; transform: none; }
   .filters { grid-template-columns: repeat(auto-fit, minmax(0, 16rem)); }
   .summary { grid-template-columns: minmax(16rem, auto) minmax(0, 1fr); align-items: center; gap: 40px; padding: 16px 24px; }
   .summary .metrics { display: grid; grid-template-columns: auto auto; }
   .summary .main-metric { grid-column: span 2; }
   .subjects-head, button.subject { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.5fr) 12rem 3.5rem; grid-template-areas: "name marks average ects"; gap: 16px; align-items: center; }
   .subjects-head { padding: 8px 12px; font-size: var(--fs-sm); font-weight: 600; color: var(--muted); background: var(--bg); border-radius: var(--radius) var(--radius) 0 0; border-bottom: 1px solid var(--line); }
-  .subject-average { grid-template-columns: 3.5rem auto; grid-auto-flow: column; justify-content: end; align-items: center; column-gap: 10px; }
+  .subject-average { grid-template-columns: minmax(3.5rem, max-content) auto; grid-auto-flow: column; justify-content: end; align-items: center; column-gap: 10px; }
   .subject-average .bar { width: 6rem; margin: 0; }
   .subject-average .muted { grid-column: 1 / -1; justify-self: end; }
   .subject-ects { display: block; grid-area: ects; text-align: right; }
@@ -901,11 +909,13 @@ button.day.today { box-shadow: inset 0 0 0 2px var(--accent); }
   .event { padding: 2px 3px; border-left-width: 3px; }
   .event .name { -webkit-line-clamp: 6; font-size: .6875rem; hyphens: auto; }
   .event .meta { font-size: .625rem; }
+  .exam-tag { padding: 0 2px; }
   @container (max-height: 78px) { .event .name { -webkit-line-clamp: 4; } }
   @container (max-height: 52px) { .event .name { -webkit-line-clamp: 2; } }
   .campus-legend { padding: 0; gap: 6px 14px; background: none; border: 0; }
   .campus-legend .campus-address { display: none; }
-  .explorer[data-open] .folders { display: none; }
+  /* Dossier ouvert ou recherche : le résultat prend la place des nouveautés, au lieu de suivre plus bas. */
+  .explorer[data-open] :is(.folders, .recents) { display: none; }
   .rows > li.file { grid-template-columns: 3.25rem minmax(0, 1fr); }
   .file-actions { grid-column: 2; }
   .viewer-head { flex-wrap: wrap; }
@@ -926,4 +936,28 @@ button.day.today { box-shadow: inset 0 0 0 2px var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   .skeleton div { animation: none; }
   button:active { transform: none; }
+}
+
+/* Impression : la page seule. Le thème sombre est réservé à l'écran (voir plus haut), et la
+   semaine tient sur une feuille en paysage, quelle que soit sa durée. */
+.print-only { display: none; }
+
+@page { margin: 12mm; }
+@page paysage { size: A4 landscape; margin: 10mm; }
+
+@media print {
+  :root { color-scheme: light; }
+  body { background: none; }
+  .side, .toolbar, .filters, .chips, .screen-only, .now, dialog { display: none; }
+  .print-only { display: block; }
+  .shell { display: block; min-height: 0; } /* sans cela, une page blanche suit */
+  /* Les couleurs de campus et les barres portent un sens : les navigateurs les effacent par défaut. */
+  main { max-width: none; padding: 0; print-color-adjust: exact; -webkit-print-color-adjust: exact; }
+  main[data-view="agenda"] { page: paysage; }
+  /* Le titre et les adresses laissent leur place à la grille : 450 px, quel que soit le nombre d'heures. */
+  main[data-view="agenda"] { gap: 12px; }
+  main[data-view="agenda"] h1, .campus-legend .campus-address { display: none; }
+  .week { --scale: calc(7.5 / var(--hours)) !important; break-inside: avoid; }
+  .week-day[data-today], .week-head[aria-current="date"] { background-color: transparent; }
+  .summary, .subjects > li, .month tr { break-inside: avoid; }
 }

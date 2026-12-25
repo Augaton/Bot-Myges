@@ -7,8 +7,8 @@ export class DocumentService extends BaseService {
     return this.get(credentials, `/me/${encodeURIComponent(rcId)}/files`);
   }
 
-  static downloadCourseFile(credentials: GesAuthenticationToken, rcId: string, fileId: string, maxBytes: number) {
-    return this.download(credentials, `/me/${encodeURIComponent(rcId)}/files/${encodeURIComponent(fileId)}`, maxBytes);
+  static downloadCourseFile(credentials: GesAuthenticationToken, rcId: string, fileId: string, maxBytes: number, signal?: AbortSignal) {
+    return this.download(credentials, `/me/${encodeURIComponent(rcId)}/files/${encodeURIComponent(fileId)}`, maxBytes, signal);
   }
 
   /** Documents annuels de l'école (calendriers, informations générales…). */
@@ -16,7 +16,7 @@ export class DocumentService extends BaseService {
     return this.get(credentials, `/me/${year}/annualDocuments`);
   }
 
-  static downloadAnnualDocument(credentials: GesAuthenticationToken, id: string, maxBytes: number) {
-    return this.download(credentials, `/me/annualDocuments/${encodeURIComponent(id)}`, maxBytes);
+  static downloadAnnualDocument(credentials: GesAuthenticationToken, id: string, maxBytes: number, signal?: AbortSignal) {
+    return this.download(credentials, `/me/annualDocuments/${encodeURIComponent(id)}`, maxBytes, signal);
   }
 }

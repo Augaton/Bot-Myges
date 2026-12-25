@@ -67,7 +67,7 @@ const command: Command = {
         .setDescription("Adresses et codes d'accès des campus de l'ESGI"),
 
     execute: async (interaction: CommandInteraction) => {
-        // Codes réservés aux étudiants identifiés : un compte MyGes enregistré suffit.
+        // Sans compte MyGes enregistré, inutile d'aller plus loin : l'agenda décide ensuite.
         if (!hasAccount(interaction.user.id)) {
             return interaction.reply({ ...noSessionReply(interaction.user.id), flags: MessageFlags.Ephemeral });
         }

@@ -3,11 +3,6 @@ import { FileTooLargeError, MyGesError } from '../errors';
 import { log } from '../../utils/logger';
 import { fetchTrusted } from '../trusted';
 
-export interface RequestConfig {
-  headers?: Record<string, string>;
-  body?: any;
-}
-
 const API_URL = 'https://api.kordis.fr';
 
 // `fetch` n'a aucun délai maximal par défaut : une API MyGes qui accepte la
@@ -22,7 +17,7 @@ const DOWNLOAD_TIMEOUT_MS = 60_000;
 
 // MyGes renvoie régulièrement des 500/502/503 passagers. Une lecture (GET) est
 // rejouée jusqu'à 2 fois avec un délai croissant. Les écritures ne le sont
-// jamais : rejouer un POST pourrait, par exemple, envoyer un message deux fois.
+// jamais : une équipe rejointe ou quittée ne doit pas l'être deux fois.
 const MAX_ATTEMPTS = 3;
 const RETRY_STATUSES = new Set([429, 500, 502, 503, 504]);
 // Au-delà de ce temps passé, on renonce plutôt que de faire patienter l'utilisateur.
@@ -93,13 +88,8 @@ export interface DownloadedFile {
 
 export abstract class BaseService {
   /** Requête JSON : renvoie `result`, ou null si MyGes répond sans corps (204). */
-  static async request<T = any>(
-    credentials: GesAuthenticationToken,
-    method: string,
-    url: string,
-    request_config: RequestConfig = {},
-  ): Promise<T> {
-    const response = await this.send(credentials, method, url, request_config, REQUEST_TIMEOUT_MS);
+  static async request<T = any>(credentials: GesAuthenticationToken, method: string, url: string): Promise<T> {
+    const response = await this.send(credentials, method, url, REQUEST_TIMEOUT_MS);
     const body = await readBounded(response, MAX_JSON_BYTES);
     return (body.length ? (JSON.parse(body.toString('utf-8')) as { result: T }).result : null) as T;
   }
@@ -107,10 +97,10 @@ export abstract class BaseService {
   /**
    * Télécharge un fichier en mémoire, sans jamais dépasser `maxBytes`. Lève
    * FileTooLargeError au-delà, MyGesError si MyGes renvoie un fichier vide ou une
-   * page HTML (redirection vers le portail de connexion).
+   * page HTML (redirection vers le portail de connexion). `signal` abandonne la lecture.
    */
-  static async download(credentials: GesAuthenticationToken, url: string, maxBytes: number): Promise<DownloadedFile> {
-    const response = await this.send(credentials, 'GET', url, {}, DOWNLOAD_TIMEOUT_MS);
+  static async download(credentials: GesAuthenticationToken, url: string, maxBytes: number, signal?: AbortSignal): Promise<DownloadedFile> {
+    const response = await this.send(credentials, 'GET', url, DOWNLOAD_TIMEOUT_MS, signal);
 
     if (response.headers.get('content-type')?.toLowerCase().includes('text/html')) {
       await response.body?.cancel().catch(() => {});
@@ -122,17 +112,10 @@ export abstract class BaseService {
   }
 
   /** Envoie la requête (reconnexion et nouvelles tentatives comprises) ; lève si elle échoue. */
-  private static async send(
-    credentials: GesAuthenticationToken,
-    method: string,
-    url: string,
-    request_config: RequestConfig,
-    timeoutMs: number,
-  ): Promise<Response> {
-    const { headers = {}, body } = request_config;
+  private static async send(credentials: GesAuthenticationToken, method: string, url: string, timeoutMs: number, signal?: AbortSignal): Promise<Response> {
     const idempotent = method === 'GET';
     const started = Date.now();
-    const canRetry = (attempt: number) => attempt < MAX_ATTEMPTS && Date.now() - started < RETRY_BUDGET_MS;
+    const canRetry = (attempt: number) => !signal?.aborted && attempt < MAX_ATTEMPTS && Date.now() - started < RETRY_BUDGET_MS;
 
     // Un seul renouvellement par requête : si le token neuf est refusé aussi,
     // insister ne servirait à rien.
@@ -149,11 +132,9 @@ export abstract class BaseService {
           method,
           headers: {
             'Content-Type': 'application/json',
-            ...headers,
             Authorization: `${credentials.token_type} ${credentials.access_token}`,
           },
-          body: body ? JSON.stringify(body) : undefined,
-          signal: AbortSignal.timeout(timeoutMs),
+          signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
         });
       } catch (e: any) {
         // Réseau coupé ou délai dépassé : rejouable pour une lecture uniquement.
@@ -193,12 +174,8 @@ export abstract class BaseService {
     return this.request<T>(credentials, 'GET', url);
   }
 
-  protected static post<T = any>(credentials: GesAuthenticationToken, url: string, request_config: RequestConfig = {}) {
-    return this.request<T>(credentials, 'POST', url, request_config);
-  }
-
-  protected static put<T = any>(credentials: GesAuthenticationToken, url: string, request_config: RequestConfig = {}) {
-    return this.request<T>(credentials, 'PUT', url, request_config);
+  protected static post<T = any>(credentials: GesAuthenticationToken, url: string) {
+    return this.request<T>(credentials, 'POST', url);
   }
 
   protected static delete<T = any>(credentials: GesAuthenticationToken, url: string) {

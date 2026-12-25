@@ -13,12 +13,16 @@ import { addDays, getMonday } from '../utils/datePicker';
 import { feedId, newFeedSecret, sealFeed } from '../utils/feedSeal';
 import { buildIcs, ICS_WEEKS } from '../utils/ics';
 import { logError } from '../utils/logger';
+import { writePrivate } from '../utils/privateFile';
 import type { GesAuthenticationToken } from '../myges/types/auth';
 
 export const FEED_INTERVAL = 30 * 60_000;
 const PAUSE_BETWEEN_USERS_MS = 2_000;
 
 const fileOf = (secret: string) => path.join(FEEDS_DIR, `${feedId(secret)}.json`);
+// Le ménage ne touche qu'aux fichiers qui portent ce nom : un PANEL_FEEDS_DIR mal réglé (la
+// racine du projet, le dossier des tickets) effacerait sinon le .env et les identifiants.
+const FEED_FILE = /^[0-9a-f]{64}\.json(\.tmp)?$/;
 
 /** Secret du lien de cet utilisateur, s'il en a un. */
 export function feedSecret(userId: string): string | null {
@@ -63,10 +67,7 @@ export async function refreshFeed(userId: string, secret: string, token: GesAuth
     // entre elles : rien ne peut s'intercaler.
     if (feedSecret(userId) !== secret) return;
     fs.mkdirSync(FEEDS_DIR, { recursive: true, mode: 0o700 });
-    const file = fileOf(secret);
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(sealFeed(secret, ics)), { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    writePrivate(fileOf(secret), JSON.stringify(sealFeed(secret, ics)));
 }
 
 let running = false;
@@ -97,7 +98,7 @@ export async function runFeedRefresh() {
             .filter((secret): secret is string => secret !== null)
             .map((secret) => `${feedId(secret)}.json`));
         for (const name of fs.existsSync(FEEDS_DIR) ? fs.readdirSync(FEEDS_DIR) : []) {
-            if (!valid.has(name)) fs.rmSync(path.join(FEEDS_DIR, name), { force: true });
+            if (FEED_FILE.test(name) && !valid.has(name)) fs.rmSync(path.join(FEEDS_DIR, name), { force: true });
         }
     } catch (e) {
         logError('AGENDA', 'Mise à jour des abonnements en échec :', e);

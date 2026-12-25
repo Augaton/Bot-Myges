@@ -232,3 +232,35 @@ test('pas encore connecté : depuis un bouton, /notes et /alertes proposent « S
     assert.deepStrictEqual(loginRow(out.replies[0]), [['hub:login']]);
     assert.ok(out.replies[0].flags);
 });
+
+test('/alertes : un bouton par alerte, et chacune oublie ce qu\'elle a vu quand on la coupe', async (t) => {
+    quiet(t);
+    const { EventEmitter } = require('node:events');
+    const store = dist('core/store.js');
+    const { encrypt } = dist('crypto.js');
+    const data = store.loadData();
+    data.users['u-alertes'] = { user: encrypt('p.nom'), pass: encrypt('secret') };
+    const alerts = store.getUserAlerts(data, 'u-alertes');
+    Object.assign(alerts, { eventsSnapshot: encrypt('{}'), eventsCheckedOn: '2026-11-16', documentsSnapshot: encrypt('{}') });
+
+    const collector = Object.assign(new EventEmitter(), { resetTimer: () => {}, stop: () => {} });
+    const views = [];
+    await dist('commands/alertes.js').default.execute({
+        user: { id: 'u-alertes' }, deferReply: async () => {},
+        editReply: async (view) => { views.push(view); return { createMessageComponentCollector: () => collector }; },
+    });
+    const rows = views[0].components.map((row) => row.toJSON().components.map((b) => b.custom_id));
+    assert.deepStrictEqual(rows, [['alert_grades', 'alert_absences', 'alert_reminders', 'alert_agenda', 'alert_digest'], ['alert_documents', 'alert_events', 'alert_test']]);
+    const state = (view) => view.embeds[0].toJSON().fields.find((f) => /Événements/.test(f.name)).value;
+    assert.match(state(views[0]), /^✅/, 'activée par défaut');
+
+    const press = (customId) => new Promise((resolve) => {
+        collector.emit('collect', { user: { id: 'u-alertes' }, customId, update: async (view) => resolve(view) });
+    });
+    assert.match(state(await press('alert_events')), /^❌/);
+    assert.strictEqual(alerts.events, false);
+    assert.ok(!alerts.eventsSnapshot && !alerts.eventsCheckedOn, 'réactivée, elle repartira en silence');
+    assert.ok(alerts.documentsSnapshot, 'les autres alertes ne bougent pas');
+    assert.match(state(await press('alert_events')), /^✅/);
+    collector.emit('end');
+});

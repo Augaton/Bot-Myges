@@ -104,6 +104,14 @@ export function getProfile(userId: string, token: GesAuthenticationToken): Promi
     return cached(userId, 'profile', TTL_MS.profile, () => ProfileService.getProfile(token));
 }
 
+/** Identifiant MyGES de l'étudiant, qui le désigne dans les groupes de projet ; null si MyGES ne le donne pas. */
+export function getUid(userId: string, token: GesAuthenticationToken): Promise<number | null> {
+    return cached(userId, 'uid', TTL_MS.years, async () => {
+        const uid = (await ProfileService.getAccount(token) as any)?.uid;
+        return Number.isFinite(uid) ? uid : null;
+    });
+}
+
 export function getAbsences(userId: string, token: GesAuthenticationToken, year = getCurrentYear()): Promise<any[]> {
     return cached(userId, `absences|${year}`, ttlFor(year, TTL_MS.grades), async () => (await ProfileService.getAbsences(token, year)) || []);
 }

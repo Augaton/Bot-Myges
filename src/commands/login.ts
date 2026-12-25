@@ -5,7 +5,7 @@ import {
 import { Command, CommandInteraction } from '../core/command';
 import { GesAPI } from '../myges/ges-api';
 import { accountKey, VALID_USERNAME } from '../myges/identifier';
-import { BadCredentialsError, MyGesError } from '../myges/errors';
+import { BadCredentialsError, isOutage, MyGesError } from '../myges/errors';
 import { decrypt, encrypt, fingerprint } from '../crypto';
 import { loadData, openSession, resetAlertHistory, saveData } from '../core/store';
 import { removeFeed } from '../tasks/agendaFeeds';
@@ -124,7 +124,14 @@ export async function handleLoginModal(interaction: ModalSubmitInteraction) {
     const who = `${interaction.user.id}, identifiant ${fingerprint(accountKey(username)).slice(0, 8)}`;
 
     const ownAccount = !!saved && sameAccount(saved, username);
-    if (!ownAccount && failures.full('all')) {
+    // Place réservée avant d'interroger MyGes, et rendue si l'essai ne compte pas : une
+    // rafale simultanée passerait sinon tout entière avant le premier échec compté.
+    let reserved = failures.hit('all');
+    const release = () => {
+        if (reserved) failures.forgive('all');
+        reserved = false;
+    };
+    if (!ownAccount && !reserved) {
         log('AUTH', `Connexion refusée (plafond global d'échecs) : ${who}`);
         await interaction.editReply({ content: "⏳ **Trop d'échecs de connexion en ce moment.** Réessaie dans quelques minutes." });
         return;
@@ -133,6 +140,7 @@ export async function handleLoginModal(interaction: ModalSubmitInteraction) {
     const throttleKeys = ownAccount ? [interaction.user.id] : [interaction.user.id, usernameKey];
     const wait = throttle(throttleKeys);
     if (wait > 0) {
+        release();
         log('AUTH', `Connexion refusée (trop de tentatives) : ${who}`);
         await interaction.editReply({
             content: `⏳ **Trop de tentatives de connexion.** Réessaie dans ${Math.ceil(wait / 60_000)} min.`,
@@ -142,6 +150,7 @@ export async function handleLoginModal(interaction: ModalSubmitInteraction) {
 
     try {
         const token = await GesAPI.login(username, password);
+        release();
 
         // Sauvegarde Disque Chiffrée (avant la session pour que __refresh
         // puisse relire les identifiants en cas de 401)
@@ -171,7 +180,7 @@ export async function handleLoginModal(interaction: ModalSubmitInteraction) {
         attempts.delete(usernameKey);
 
         await interaction.editReply({
-            content: `✅ **Connexion réussie !**\nBonjour **${username}**, je suis connecté à ton compte MyGes.\nTu peux maintenant utiliser \`/agenda\`, \`/notes\`, etc.\n\n🔔 Je t'enverrai aussi en MP tes **nouvelles notes** et **absences**, un **rappel avant chaque rendu** et les **changements de ton agenda** (cours annulé, déplacé, changement de salle). Réglable avec \`/alertes\`.`,
+            content: `✅ **Connexion réussie !**\nBonjour **${username}**, je suis connecté à ton compte MyGes.\nTu peux maintenant utiliser \`/agenda\`, \`/notes\`, etc.\n\n🔔 Je t'enverrai aussi en MP tes **nouvelles notes** et **absences**, un **rappel avant chaque rendu** et les **changements de ton agenda** (cours annulé, déplacé, changement de salle), et le soir les **nouveaux supports de cours** et les **événements de l'école**. Réglable avec \`/alertes\`.`,
             allowedMentions: { parse: [] },
         });
 
@@ -188,11 +197,11 @@ export async function handleLoginModal(interaction: ModalSubmitInteraction) {
         // Un mot de passe refusé n'est pas une panne : le message doit le dire,
         // sinon l'utilisateur réessaie en boucle des identifiants corrects.
         const unavailable = !(error instanceof BadCredentialsError);
-        // MyGes en panne : l'essai ne compte pas, aucun mot de passe n'a été testé.
-        // Un autre refus (403…) reste compté : on ignore s'il a jugé le mot de passe.
-        const outage = !(error instanceof MyGesError) || error.status >= 500 || error.status === 429;
-        if (unavailable && outage) forgive(throttleKeys);
-        else failures.hit('all');
+        // MyGes en panne : l'essai ne compte pas.
+        if (unavailable && isOutage(error)) {
+            forgive(throttleKeys);
+            release();
+        }
         logError('AUTH', `Échec de connexion (${who})`, unavailable ? error : '(identifiants refusés)');
         await interaction.editReply({
             content: unavailable

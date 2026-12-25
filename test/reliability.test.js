@@ -278,6 +278,19 @@ test('annonces : une configuration déjà en service continue d\'annoncer normal
     assert.deepStrictEqual(client.posts.map((p) => p.name), ['Projet 2']);
 });
 
+test('annonces : un libellé démesuré n\'arrête pas les alertes des autres projets', async (t) => {
+    quiet(t);
+    clearAccounts();
+    account('ref4');
+    store.openSession('ref4', { token_type: 'bearer', access_token: 't' });
+    guild('long', 'ref4', { projectsSeeded: true });
+    const client = fakeGuildClient();
+    const steps = [{ psp_id: 1, psp_limit_date: Date.now() + 48 * H, psp_type: 'x'.repeat(400) }];
+    kordis({ '/projects': () => json(200, { result: [project(1, { steps, course_name: 'y'.repeat(5_000), project_teaching_goals: '*'.repeat(600) }), project(2)] }) });
+    await runProjectCheck(client);
+    assert.strictEqual(client.posts.length, 2);
+});
+
 test('moyenne à 0 : « pas encore noté » sans aucune note, vrai 0 s\'il y en a', () => {
     const empty = toSubject({ course: 'Sans note', average: 0, grades: [], exam: 0, ects: 4 });
     const real = toSubject({ course: 'Vraie note', average: 0, grades: [0], ects: 4 });
@@ -537,7 +550,7 @@ test('rentrée, alertes : un rattrapage de l\'année précédente est signalé, 
     const client = dmClient();
     account('alertes-rentree');
     const data = store.loadData();
-    Object.assign(store.getUserAlerts(data, 'alertes-rentree'), { grades: true, absences: false, reminders: false, agenda: false, digest: false });
+    Object.assign(store.getUserAlerts(data, 'alertes-rentree'), { grades: true, absences: false, reminders: false, agenda: false, digest: false, documents: false, events: false });
     store.saveData(data);
     store.closeSession('alertes-rentree');
     const note = (values) => [{ course: 'Anglais', trimester_name: 'T1', grades: values }];

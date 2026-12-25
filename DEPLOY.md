@@ -95,9 +95,14 @@ lecture MyGes par heure et par personne) :
 
 - les **nouvelles notes** → MP (premier passage silencieux : l'historique n'est pas envoyé) ;
 - les **nouvelles absences** → MP (premier passage silencieux, lui aussi) ;
-- les **échéances de projets et de TP** → MP 24 h puis 2 h avant ;
+- les **échéances de projets et de TP** → MP 24 h puis 2 h avant, et une semaine avant à
+  qui n'a pas encore de groupe, quand le choix est libre (à partir de 9 h) ;
 - les **changements d'agenda** sur la semaine à venir (cours annulé, déplacé,
   ajouté, changement de salle) → MP (premier passage silencieux, lui aussi) ;
+- les **nouveaux supports de cours** → MP, vérifiés une fois par jour après 18 h (une
+  lecture MyGes par matière ; premier passage silencieux, lui aussi) ;
+- les **événements de l'école** → MP à la publication (premier passage silencieux), puis dans
+  les deux jours avant la fin des inscriptions, sauf inscrit ; vérifiés une fois par jour après 18 h ;
 - le **programme du matin** → MP vers 7 h avec les cours du jour (désactivé par défaut).
 
 Chacun règle ses alertes avec `/alertes` (toutes activées par défaut, sauf le
@@ -381,7 +386,10 @@ sans `EnvironmentFile` : les variables du panel sont lues dans le `.env`.
 | Connexions réussies | 10 par compte et par 15 min |
 | Session | 3 par compte, 30 min d'inactivité, 12 h au plus, jamais au-delà du jeton MyGES |
 | « Rester connecté » | Jusqu'à l'expiration du jeton MyGES (7 jours environ), 30 jours au plus |
-| Requêtes | 120 par minute et par compte |
+| Requêtes | 120 par minute et par compte, et 300 photos |
+| Changements d'équipe | 10 par compte et par 15 min |
+| « Déconnecter mes autres appareils » | 5 par compte et par 15 min |
+| Lectures d'un abonnement d'agenda | 60 par réseau et par 15 min |
 | Téléchargements | 1 par compte, 3 en tout, 25 Mo au plus, 5 min au plus |
 
 « Rester connecté » est une case décochée par défaut. Le mot de passe n'est jamais gardé. Le jeton
@@ -412,6 +420,6 @@ Le serveur exécute `dist/`, pas `src/` : un `.ts` téléversé seul ne change r
 tant que le build n'a pas été rejoué.
 
 1. **Build sur le serveur** (recommandé) : envoyer `src/`, puis
-   `npm ci && npm run build` et redémarrer le bot.
+   `npm ci --ignore-scripts && npm run build` et redémarrer le bot.
 2. **Build en local** : téléverser aussi `dist/` (ignoré par git, pas par le SFTP),
    puis redémarrer.

@@ -16,7 +16,7 @@ const login = () => redirect('x:/#access_token=t1&token_type=bearer&expires_in=8
 function register(userId, prefs = {}) {
     const data = store.loadData();
     data.users[userId] = { user: encrypt('p.nom'), pass: encrypt('secret') };
-    Object.assign(store.getUserAlerts(data, userId), prefs);
+    Object.assign(store.getUserAlerts(data, userId), { documents: false, events: false, ...prefs });
     store.saveData(data);
 }
 
@@ -226,4 +226,199 @@ test('MP non remis : fermé, panne passagère ou refus durable', async (t) => {
     assert.strictEqual(await result(err({ status: 503 })), 'transient');
     assert.strictEqual(await result(err({ status: 429 })), 'transient');
     assert.strictEqual(await result(new Error('ECONNRESET')), 'transient');
+});
+
+test('supports de cours : une lecture par jour après 18 h, premier passage silencieux, puis un MP par dépôt', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-06T15:30:00Z') }); // 17 h 30 à Paris
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    const off = { grades: false, absences: false, reminders: false, agenda: false, digest: false };
+    for (const id of ['u1', 'u2', 'u3', 'u4', 'u5', 'u6']) register(id, off);
+    register('u7', { ...off, documents: true });
+
+    const file = (id, label) => ({ oc_id: id, label, extension: 'pdf' });
+    const files = { 42: [file(1, 'Cours 1')], 43: [] };
+    let broken = null; // matière dont la lecture échoue, et comment
+    let reads = [];
+    globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('oauth')) return login();
+        if (u.includes('/me/years')) return json(200, { result: [2026] });
+        reads.push(u);
+        if (u.includes('/courses')) return json(200, { result: [{ rc_id: 42, name: 'T1 - Réseaux', has_documents: true }, { rc_id: 43, name: 'T1 - Droit' }, { rc_id: 44, name: 'T1 - Vide', has_documents: false }] });
+        const course = u.match(/\/me\/(\d+)\/files$/)?.[1];
+        if (!course) throw new Error(`fetch inattendu : ${u}`);
+        return broken?.course === course ? json(broken.status, {}) : json(200, { result: files[course] });
+    };
+    let failure = null;
+    const sent = [];
+    const mail = { users: { fetch: async () => ({ send: async (payload) => {
+        if (failure) throw failure;
+        sent.push(payload);
+    } }) } };
+    const at = async (iso) => { t.mock.timers.setTime(Date.parse(iso)); reads = []; await runPersonalCheck(mail); };
+
+    await runPersonalCheck(mail);
+    assert.strictEqual(reads.length, 0, 'rien avant 18 h');
+
+    await at('2026-10-06T16:05:00Z');
+    assert.strictEqual(reads.length, 3, 'les matières, puis chacune de celles qui ont des documents');
+    assert.strictEqual(sent.length, 0, 'premier passage silencieux');
+    assert.doesNotMatch(JSON.stringify(store.loadData().alerts.u7), /"42"|Cours/, 'rien en clair');
+
+    await at('2026-10-06T19:00:00Z');
+    assert.strictEqual(reads.length, 0, 'une seule lecture par jour');
+
+    // Lendemain : une matière refusée ne cache pas les autres.
+    files[42].push(file(2, 'TP *noté*'));
+    broken = { course: '43', status: 403 };
+    await at('2026-10-07T16:05:00Z');
+    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(sent[0].embeds[0].data.title, '📚 Nouveau support de cours');
+    assert.strictEqual(sent[0].embeds[0].data.description, '**Réseaux**\n• TP \\*noté\\*');
+
+    // Discord en panne : le MP repart au passage suivant, le même soir.
+    broken = null;
+    files[43].push(...Array.from({ length: 17 }, (_, i) => file(10 + i, `Fiche ${i + 1}`)));
+    failure = new Error('ECONNRESET');
+    await at('2026-10-08T16:05:00Z');
+    assert.strictEqual(sent.length, 1);
+    failure = null;
+    await at('2026-10-08T16:20:00Z');
+    assert.strictEqual(sent.length, 2);
+    assert.strictEqual(sent[1].embeds[0].data.title, '📚 17 nouveaux supports de cours');
+    assert.match(sent[1].embeds[0].data.description, /Fiche 15\n\n… et 2 autres\.$/);
+
+    // Refus passager d'une matière : lecture reprise, sans mémoriser une liste incomplète.
+    files[42].push(file(3, 'Cours 2'));
+    broken = { course: '43', status: 400 };
+    await at('2026-10-09T16:05:00Z');
+    assert.strictEqual(sent.length, 2);
+    broken = null;
+    await at('2026-10-09T16:20:00Z');
+    assert.strictEqual(sent.length, 3);
+    assert.match(sent[2].embeds[0].data.description, /^\*\*Réseaux\*\*\n• Cours 2$/);
+});
+
+const OFF = { grades: false, absences: false, reminders: false, agenda: false, digest: false };
+
+/** Un seul compte actif, un faux Discord qu'on peut mettre en panne, et une horloge à avancer. */
+function solo(t, userId, prefs, now) {
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse(now) });
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    for (const id of Object.keys(store.loadData().users)) register(id, OFF);
+    register(userId, { ...OFF, ...prefs });
+    const box = { sent: [], failure: null };
+    const mail = { users: { fetch: async () => ({ send: async (payload) => {
+        if (box.failure) throw box.failure;
+        box.sent.push(payload);
+    } }) } };
+    box.at = async (iso) => { t.mock.timers.setTime(Date.parse(iso)); await runPersonalCheck(mail); };
+    box.embed = (i, j = 0) => box.sent[i].embeds[j].data;
+    return box;
+}
+
+test('sans groupe : un MP une semaine avant le rendu, en journée, à qui peut encore choisir', async (t) => {
+    const box = solo(t, 'g1', { reminders: true }, '2026-11-02T12:00:00Z');
+    const due = Date.parse('2026-11-10T22:59:00Z'); // mardi 10, 23 h 59 à Paris
+    const project = (id, name, group, members = [], at = due) => ({
+        project_id: id, name, course_name: 'Web', project_type_group: group,
+        steps: [{ psp_id: 9, psp_limit_date: at + 480 * H, psp_type: 'Soutenance' }, { psp_id: 1, psp_limit_date: at, psp_type: 'Rendu' }],
+        groups: [{ project_group_id: id * 10, project_group_students: [{ u_id: 4 }, ...members] }],
+    });
+    const me = { u_id: 7 };
+    let projects = [
+        project(1, 'Site *vitrine*', 'Libre'), project(2, 'Déjà en équipe', 'Libre', [me]),
+        project(3, 'Groupes imposés', 'Imposé'), project(4, 'Lointain', 'Libre', [], due + 240 * H),
+    ];
+    let accounts = 0;
+    let account = () => json(200, { result: { uid: 7 } });
+    globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('oauth')) return login();
+        if (u.includes('/me/years')) return json(200, { result: [2026] });
+        if (u.includes('/projects')) return json(200, { result: projects });
+        if (u.includes('/practicals')) return new Response(null, { status: 204 });
+        if (u.endsWith('/me')) { accounts++; return account(); }
+        throw new Error(`fetch inattendu : ${u}`);
+    };
+
+    await box.at('2026-11-03T12:00:00Z');
+    assert.strictEqual(accounts, 0, 'plus d\'une semaine avant : son identité n\'est même pas lue');
+    await box.at('2026-11-03T23:05:00Z');
+    assert.strictEqual(box.sent.length, 0, 'minuit passé de cinq minutes : on attend le matin');
+
+    // MyGES ne dit pas qui il est, ou Discord est en panne : rien n'est tenu pour envoyé.
+    account = () => json(403, {});
+    await box.at('2026-11-04T08:05:00Z');
+    assert.strictEqual(box.sent.length, 0);
+    account = () => json(200, { result: { uid: 7 } });
+    box.failure = new Error('ECONNRESET');
+    await box.at('2026-11-04T09:10:00Z');
+    box.failure = null;
+    await box.at('2026-11-04T10:15:00Z');
+    assert.strictEqual(box.sent.length, 1);
+    assert.strictEqual(box.embed(0).title, '👥 Tu n\'as pas encore de groupe');
+    assert.match(box.embed(0).description, /^\*\*Site \\\*vitrine\\\*\*\*\n📚 Web\n🗓️ Rendu : <t:/);
+    assert.doesNotMatch(box.embed(0).description, /Déjà en équipe|imposés|Lointain/);
+
+    await box.at('2026-11-05T10:15:00Z');
+    assert.strictEqual(box.sent.length, 1, 'une seule fois par rendu');
+    assert.doesNotMatch(JSON.stringify(store.loadData().alerts.g1), /vitrine|groupe"/, 'rien en clair');
+
+    // Les rappels de rendus suivent leur cours, groupe ou pas.
+    projects = projects.slice(0, 1);
+    await box.at('2026-11-10T08:00:00Z');
+    assert.strictEqual(box.embed(1).title, '📅 Rendu demain');
+    assert.strictEqual(box.sent.length, 2);
+});
+
+test('événements : premier passage silencieux, annonce le soir, puis rappel avant la fin des inscriptions', async (t) => {
+    const box = solo(t, 'e1', { events: true }, '2026-11-16T12:00:00Z');
+    const event = (id, title, at, extra = {}) => ({ event_id: id, event_title: title, event_date: Date.parse(at), location: 'Nation 1', ...extra });
+    const until = (iso) => ({ end_subscription_date: Date.parse(iso) });
+    const list = [event(1, 'Ancien forum', '2026-12-10T17:00:00Z', until('2026-11-20T12:00:00Z'))];
+    let reads = 0;
+    globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('oauth')) return login();
+        if (!u.endsWith('/me/events')) throw new Error(`fetch inattendu : ${u}`);
+        reads++;
+        return json(200, { result: list });
+    };
+
+    await box.at('2026-11-16T16:30:00Z');
+    assert.strictEqual(reads, 0, 'rien avant 18 h');
+    await box.at('2026-11-16T17:05:00Z');
+    await box.at('2026-11-16T20:00:00Z');
+    assert.strictEqual(reads, 1, 'une lecture par jour');
+    assert.strictEqual(box.sent.length, 0, 'événements déjà en ligne : mémorisés sans MP');
+
+    // Publiés le lendemain. Le troisième, où il est déjà inscrit, n'a rien à lui apprendre.
+    list.push(
+        event(2, 'Hackathon *cyber*', '2026-12-05T08:00:00Z', until('2026-11-18T22:59:00Z')),
+        event(3, 'Déjà inscrit', '2026-12-06T08:00:00Z', { is_participant_subscribed: true, ...until('2026-11-18T12:00:00Z') }),
+        event(4, 'Passé', '2026-11-01T08:00:00Z'),
+        { event_title: 'Sans identifiant', event_date: Date.parse('2026-12-07T08:00:00Z') },
+    );
+    box.failure = new Error('ECONNRESET');
+    await box.at('2026-11-17T17:05:00Z');
+    box.failure = null;
+    await box.at('2026-11-17T17:20:00Z');
+    assert.strictEqual(box.sent.length, 1, 'panne de Discord : reparti au passage suivant');
+    assert.strictEqual(box.sent[0].embeds.length, 1, 'publié et bientôt clos : une seule annonce, qui donne la date limite');
+    assert.strictEqual(box.embed(0).title, '🎉 2 nouveaux événements');
+    assert.match(box.embed(0).description, /Hackathon \\\*cyber\\\*.*\n🗓️ .*\n📍 Nation 1\n✍️ Inscription sur MyGES jusqu'au/);
+    assert.match(box.embed(0).description, /Sans identifiant/);
+    assert.doesNotMatch(box.embed(0).description, /Ancien forum|Déjà inscrit|Passé/);
+
+    // Fin des inscriptions dans moins de deux jours : un rappel, une fois.
+    await box.at('2026-11-18T17:05:00Z');
+    await box.at('2026-11-19T17:05:00Z');
+    assert.strictEqual(box.sent.length, 2);
+    assert.strictEqual(box.embed(1).title, '⏳ Inscriptions bientôt closes');
+    assert.match(box.embed(1).description, /Ancien forum/);
+    assert.doesNotMatch(box.embed(1).description, /Hackathon/);
+    assert.doesNotMatch(JSON.stringify(store.loadData().alerts.e1), /forum|Hackathon/i, 'rien en clair');
 });

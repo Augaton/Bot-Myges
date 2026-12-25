@@ -5,6 +5,7 @@ import { BadCredentialsError } from '../myges/errors';
 import { createKdfParams, decrypt, encrypt, isLegacy, useKdf } from '../crypto';
 import { DB_FILE } from '../config';
 import { log, logError } from '../utils/logger';
+import { writePrivate } from '../utils/privateFile';
 import type { EncryptedData, KdfParams } from '../crypto';
 import type { GesAuthenticationToken } from '../myges/types/auth';
 
@@ -36,9 +37,11 @@ export interface GuildConfig {
 export interface UserAlerts {
     grades: boolean; // MP à chaque nouvelle note
     absences: boolean; // MP à chaque nouvelle absence
-    reminders: boolean; // MP la veille et 2 h avant chaque rendu
+    reminders: boolean; // MP la veille et 2 h avant chaque rendu, et une semaine avant à qui n'a pas de groupe
     agenda: boolean; // MP si un cours à venir est annulé, déplacé, ajouté ou change de salle
     digest: boolean; // MP chaque matin avec les cours du jour
+    documents: boolean; // MP le soir si un support de cours a été déposé
+    events: boolean; // MP le soir : événement publié, inscriptions bientôt closes
     gradesYear?: string; // année scolaire des notes mémorisées
     gradeIdFormat?: number; // format des identifiants de notes (voir tasks/personalAlerts)
     // Empreintes (HMAC) des notes déjà signalées : aucune note n'est stockée en clair.
@@ -53,6 +56,12 @@ export interface UserAlerts {
     // Cours à venir lors de la dernière lecture de l'agenda, chiffrés.
     agendaSnapshot?: EncryptedData;
     digestSentOn?: string; // jour (AAAA-MM-JJ) du dernier programme du matin
+    // Supports de cours déjà vus cette année, chiffrés : ils diraient sinon quelles matières il suit.
+    documentsSnapshot?: EncryptedData;
+    documentsCheckedOn?: string; // jour (AAAA-MM-JJ) de leur dernière lecture
+    // Événements déjà vus et rappels d'inscription déjà envoyés, jusqu'à leur date. Chiffrés aussi.
+    eventsSnapshot?: EncryptedData;
+    eventsCheckedOn?: string; // jour (AAAA-MM-JJ) de leur dernière lecture
     // Vrai depuis qu'un MP n'a pu être remis (MP fermés, plus de serveur en commun) :
     // MyGes n'est plus relu qu'une fois par jour. Un MP remis le remet à faux.
     dmClosed?: boolean;
@@ -167,16 +176,18 @@ export function loadData(): SavedData {
  * par défaut). L'objet fait partie de `data` : le modifier puis saveData suffit.
  */
 export function getUserAlerts(data: SavedData, userId: string): UserAlerts {
-    const alerts = (data.alerts[userId] ??= { grades: true, absences: true, reminders: true, agenda: true, digest: false });
+    const alerts = (data.alerts[userId] ??= { grades: true, absences: true, reminders: true, agenda: true, digest: false, documents: true, events: true });
     // Préférences apparues après coup : valeurs par défaut pour les comptes existants.
     alerts.absences ??= true;
     alerts.agenda ??= true;
     alerts.digest ??= false; // programme du matin : uniquement sur demande
+    alerts.documents ??= true;
+    alerts.events ??= true;
     return alerts;
 }
 
 /**
- * Oublie ce que les alertes ont déjà vu (notes, rappels, agenda) en gardant les
+ * Oublie ce que les alertes ont déjà vu (notes, rappels, agenda, supports, événements) en gardant les
  * préférences : au passage suivant, tout est réamorcé sans MP.
  */
 export function resetAlertHistory(alerts: UserAlerts) {
@@ -189,6 +200,10 @@ export function resetAlertHistory(alerts: UserAlerts) {
     delete alerts.remindedSnapshot;
     delete alerts.agendaSnapshot;
     delete alerts.digestSentOn;
+    delete alerts.documentsSnapshot;
+    delete alerts.documentsCheckedOn;
+    delete alerts.eventsSnapshot;
+    delete alerts.eventsCheckedOn;
 }
 
 /**
@@ -211,23 +226,10 @@ export function saveData(data: SavedData = loadData()) {
     // Un appelant qui aurait construit son propre objet remplace l'état courant.
     if (data !== cache) cache = data;
 
-    // Écriture atomique (fichier temporaire + renommage) pour ne jamais laisser
-    // un saved_data.json à moitié écrit, et log explicite en cas d'échec d'écriture.
-    // Mode 0600 : le fichier contient des identifiants chiffrés, il ne doit pas
-    // être lisible par les autres comptes de la machine.
-    const tmp = `${DB_FILE}.tmp`;
     try {
-        // flush : sans lui, une panne de la machine peut laisser un fichier vide après le renommage.
-        fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600, flush: true });
-        fs.renameSync(tmp, DB_FILE);
-        fs.chmodSync(DB_FILE, 0o600); // le renommage conserve les droits d'un fichier préexistant
+        writePrivate(DB_FILE, JSON.stringify(data, null, 2));
     } catch (e) {
         logError('STORE', `Échec d'écriture de ${DB_FILE} (permissions ? disque plein ?) :`, e);
-        try {
-            fs.unlinkSync(tmp);
-        } catch {
-            /* pas de temporaire à nettoyer */
-        }
     }
 }
 

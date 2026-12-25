@@ -12,7 +12,7 @@ import { noSessionReply } from '../utils/replies';
 const command: Command = {
     data: new SlashCommandBuilder()
         .setName('alertes')
-        .setDescription('Gérer tes alertes en MP : notes, absences, rendus, agenda, programme du matin'),
+        .setDescription('Gérer tes alertes en MP : notes, absences, rendus, agenda, supports, événements, matin'),
 
     execute: async (interaction: CommandInteraction) => {
         const userId = interaction.user.id;
@@ -45,13 +45,25 @@ const command: Command = {
                     {
                         name: '⏰ Rappels de rendus',
                         value: alerts.reminders
-                            ? '✅ Activés : un MP la veille (24 h avant) et 2 h avant chaque échéance de projet ou de TP.'
+                            ? '✅ Activés : un MP la veille (24 h avant) et 2 h avant chaque échéance de projet ou de TP, et une semaine avant si tu n\'as pas encore de groupe.'
                             : '❌ Désactivés',
                     },
                     {
                         name: '🗓️ Changements d\'agenda',
                         value: alerts.agenda
                             ? '✅ Activés : un MP si un cours de la semaine à venir est annulé, déplacé, ajouté ou change de salle (vérifié toutes les heures).'
+                            : '❌ Désactivés',
+                    },
+                    {
+                        name: '📚 Nouveaux supports de cours',
+                        value: alerts.documents
+                            ? '✅ Activés : un MP le soir si un fichier a été déposé dans une de tes matières (vérifié une fois par jour, après 18 h).'
+                            : '❌ Désactivés',
+                    },
+                    {
+                        name: '🎉 Événements de l\'école',
+                        value: alerts.events
+                            ? '✅ Activés : un MP le soir si un événement est publié, et un rappel avant la fin des inscriptions (vérifié une fois par jour, après 18 h).'
                             : '❌ Désactivés',
                     },
                     {
@@ -74,10 +86,13 @@ const command: Command = {
                 toggle('alert_agenda', alerts.agenda, '🗓️', 'l\'agenda'),
                 toggle('alert_digest', alerts.digest, '☀️', 'le matin'),
             );
-            const test = new ActionRowBuilder<ButtonBuilder>().addComponents(
+            // Cinq boutons par rangée au plus : les suivants passent sur la seconde.
+            const more = new ActionRowBuilder<ButtonBuilder>().addComponents(
+                toggle('alert_documents', alerts.documents, '📚', 'les supports'),
+                toggle('alert_events', alerts.events, '🎉', 'les événements'),
                 new ButtonBuilder().setCustomId('alert_test').setLabel('📨 Tester les MP').setStyle(ButtonStyle.Primary),
             );
-            return { embeds: [embed], components: [toggles, test] };
+            return { embeds: [embed], components: [toggles, more] };
         };
 
         const msg = await interaction.editReply(view());
@@ -143,10 +158,24 @@ const command: Command = {
                     if (!alerts.agenda) delete alerts.agendaSnapshot;
                 } else if (i.customId === 'alert_digest') {
                     alerts.digest = !alerts.digest;
+                } else if (i.customId === 'alert_documents') {
+                    alerts.documents = !alerts.documents;
+                    // Même logique que les notes.
+                    if (!alerts.documents) {
+                        delete alerts.documentsSnapshot;
+                        delete alerts.documentsCheckedOn;
+                    }
+                } else if (i.customId === 'alert_events') {
+                    alerts.events = !alerts.events;
+                    // Même logique que les notes.
+                    if (!alerts.events) {
+                        delete alerts.eventsSnapshot;
+                        delete alerts.eventsCheckedOn;
+                    }
                 }
                 saveData(data);
                 const state = (on: boolean) => (on ? 'on' : 'off');
-                log('ALERTES', `${userId} : notes ${state(alerts.grades)}, absences ${state(alerts.absences)}, rappels ${state(alerts.reminders)}, agenda ${state(alerts.agenda)}, matin ${state(alerts.digest)}`);
+                log('ALERTES', `${userId} : notes ${state(alerts.grades)}, absences ${state(alerts.absences)}, rappels ${state(alerts.reminders)}, agenda ${state(alerts.agenda)}, supports ${state(alerts.documents)}, événements ${state(alerts.events)}, matin ${state(alerts.digest)}`);
                 await i.update(view());
             } catch (e) {
                 logError('ALERTES', 'Mise à jour du panneau impossible :', e);

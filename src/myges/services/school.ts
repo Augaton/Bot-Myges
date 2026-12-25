@@ -2,7 +2,6 @@ import { BaseService } from './base';
 import { GesAuthenticationToken } from '../types/auth';
 
 export class SchoolService extends BaseService {
-  
   static getEvents(credentials: GesAuthenticationToken) {
     return this.get(credentials, '/me/events');
   }

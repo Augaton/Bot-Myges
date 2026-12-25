@@ -19,6 +19,8 @@ const grade = (v) => gradeFormat.format(v);
 const hasTime = (t) => t % DAY !== 0 && time(t) !== '00:00';
 const deadline = (t, format = shortFormat) => (hasTime(t) ? `${format.format(t)} à ${time(t)}` : format.format(t));
 const plural = (n, word) => `${n} ${word}${n > 1 ? 's' : ''}`;
+// Pour chercher sans accents ni majuscules : « ecole » trouve « École ».
+const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -30,6 +32,24 @@ function h(tag, props = {}, ...children) {
   }
   el.append(...children.flat().filter((c) => c !== null && c !== undefined && c !== false));
   return el;
+}
+
+/**
+ * Balayage horizontal, à étaler dans les propriétés de h() : `go(1)` vers la gauche, `go(-1)`
+ * vers la droite. Le geste doit être nettement horizontal, pour ne pas gêner le défilement.
+ * Zoomer à deux doigts, ou se déplacer dans une page zoomée, n'en est pas un.
+ */
+function onSwipe(go) {
+  let touch = null;
+  return {
+    ontouchstart: (e) => { touch = e.touches.length === 1 && !(window.visualViewport?.scale > 1.01) ? e.touches[0] : null; },
+    ontouchend: (e) => {
+      if (!touch) return;
+      const dx = e.changedTouches[0].clientX - touch.clientX;
+      const dy = e.changedTouches[0].clientY - touch.clientY;
+      if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
+    },
+  };
 }
 
 // Icônes de la navigation : tracés de 2 px sur une grille de 24, dessinés ici (aucune
@@ -115,7 +135,6 @@ async function load(path) {
   return data;
 }
 
-/** Télécharge un fichier depuis un bouton ; une erreur s'affiche dans `zone`. */
 /** Remet un fichier déjà en mémoire au navigateur, qui l'enregistre. */
 function saveBlob(blob, fileName) {
   const url = URL.createObjectURL(blob);
@@ -123,6 +142,7 @@ function saveBlob(blob, fileName) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+/** Télécharge un fichier depuis un bouton ; une erreur s'affiche dans `zone`. */
 async function downloadFile(path, fileName, button, zone, status = button) {
   const label = status.textContent;
   button.disabled = true;
@@ -229,18 +249,10 @@ const setMenu = (open) => plus?.setAttribute('aria-expanded', String(open));
 
 function showShell(name) {
   userName = name;
-  let touch = null;
   main = h('main', {
     id: 'contenu',
     onclick: () => setMenu(false),
-    ontouchstart: (e) => { touch = e.touches[0]; },
-    ontouchend: (e) => {
-      const end = e.changedTouches[0];
-      const dx = end.clientX - (touch?.clientX ?? end.clientX);
-      const dy = end.clientY - (touch?.clientY ?? end.clientY);
-      // Un geste nettement horizontal : ne pas gêner le défilement de la page.
-      if (currentView === 'agenda' && Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) stepAgenda(dx < 0 ? 1 : -1);
-    },
+    ...onSwipe((step) => { if (currentView === 'agenda') stepAgenda(step); }),
   });
   links = Object.fromEntries(Object.entries(VIEWS).filter(([, view]) => !view.parent).map(([id, view]) => [id, h('a', { href: `#${id}` }, icon(view.icon), h('span', {}, view.label))]));
   const logout = h('button', {
@@ -317,6 +329,7 @@ async function render() {
   if (currentView) scrolls[currentPage] = window.scrollY;
   currentView = id;
   currentPage = location.hash;
+  main.setAttribute('data-view', id); // l'agenda s'imprime en paysage
   setMenu(false);
   for (const [key, link] of Object.entries(links)) {
     if (key === active) link.setAttribute('aria-current', 'page');
@@ -352,6 +365,15 @@ async function render() {
       h('button', { type: 'button', onclick: render }, 'Réessayer')));
   }
 }
+
+/**
+ * Bouton d'impression, et la mention qui n'apparaît que sur le papier : un relevé imprimé
+ * d'ici ne doit pas passer pour un document de l'école.
+ */
+const printTools = (label) => [
+  h('p', { class: 'print-only small' }, `${userName} · Document non officiel, imprimé depuis le panel étudiant.`),
+  h('div', { class: 'toolbar' }, h('button', { type: 'button', onclick: () => window.print() }, label)),
+];
 
 const section = (title, ...content) => h('section', { class: 'stack' }, h('h2', {}, title), ...content);
 const empty = (text) => h('p', { class: 'empty' }, text);
@@ -831,7 +853,7 @@ async function monthView() {
     },
     h('span', { class: 'day-number' }, String(number)),
     info && h('span', { class: 'day-count' }, `${info.count} cours`),
-    info?.exam && h('span', { class: 'day-exam' }, 'Examen')));
+    info?.exam && h('span', { class: 'day-exam' }, 'Exam.')));
   };
 
   const cells = [...Array.from({ length: offset }, () => h('td', {})), ...Array.from({ length: total }, (_, i) => cell(i + 1))];
@@ -855,7 +877,7 @@ async function monthView() {
 
 /** Export vers le calendrier du téléphone ou de Google Agenda. */
 function agendaExport() {
-  const zone = h('section', { class: 'stack' });
+  const zone = h('section', { class: 'stack screen-only' });
   const button = h('button', { type: 'button', onclick: () => downloadFile('/api/agenda.ics', 'emploi-du-temps.ics', button, zone) }, 'Télécharger le fichier .ics');
   zone.append(
     h('h2', {}, 'Dans ton calendrier'),
@@ -874,7 +896,7 @@ async function agendaView() {
     render();
   });
   const content = agendaMode === 'mois' ? await monthView() : await weekView();
-  return [switcher, ...content, agendaExport()];
+  return [switcher, ...content, ...printTools(agendaMode === 'mois' ? 'Imprimer le mois' : 'Imprimer la semaine'), agendaExport()];
 }
 
 async function weekView() {
@@ -1034,6 +1056,136 @@ const NOTE_SORTS = {
 
 let noteSort = 'basse';
 
+// Sans matière déjà notée pour l'estimer, moitié contrôle continu, moitié examen.
+const DEFAULT_EXAM_SHARE = 50;
+
+/**
+ * Part de l'examen dans la moyenne, en %, déduite des matières entièrement notées :
+ * moyenne = contrôle continu × (1 - part) + examen × part. Null si aucune n'est exploitable.
+ */
+function examShare(semesters) {
+  const shares = semesters.flatMap((semester) => semester.subjects)
+    // Deux notes trop proches ne disent rien du partage : l'arrondi de MyGES y pèse trop.
+    .filter((s) => s.average !== null && s.ccAverage !== null && s.exam && Math.abs(s.exam - s.ccAverage) >= 1)
+    .map((s) => 100 * (s.average - s.ccAverage) / (s.exam - s.ccAverage))
+    .filter((share) => share > 0 && share < 102)
+    .sort((a, b) => a - b);
+  if (!shares.length) return null;
+  const median = shares[Math.floor(shares.length / 2)];
+  return { percent: Math.min(100, Math.max(5, Math.round(median / 5) * 5)), count: shares.length };
+}
+
+/** Estimation sur l'année en cours ou, si rien n'y est encore entièrement noté, sur la précédente. */
+async function estimateExamShare() {
+  const found = examShare(await load('/api/notes'));
+  if (found) return found;
+  const { current, years } = await load('/api/annees');
+  const previous = String(Number(current) - 1);
+  return years.includes(previous) ? examShare(await load(`/api/notes?year=${previous}`)) : null;
+}
+
+/** Ce qu'il faut à l'examen pour atteindre `goal`, en une phrase. `percent` : part de l'examen. */
+function examAdvice(ccAverage, goal, percent) {
+  if (!(goal >= 0 && goal <= 20 && percent > 0 && percent <= 100)) return 'Indique une moyenne entre 0 et 20, et une part entre 1 et 100 %.';
+  const share = percent / 100;
+  const withExam = (mark) => ccAverage * (1 - share) + mark * share;
+  if (withExam(0) >= goal) return `C'est déjà acquis : même avec 0 à l'examen, ta moyenne serait de ${grade(withExam(0))}.`;
+  if (withExam(20) < goal) return `Hors d'atteinte : même avec 20 à l'examen, ta moyenne serait de ${grade(withExam(20))}.`;
+  // Arrondi au-dessus : la note annoncée doit suffire.
+  const needed = Math.ceil((goal - withExam(0)) / share * 100 - 1e-6) / 100;
+  return `Il te faut au moins ${grade(needed)} / 20 à l'examen.`;
+}
+
+/** Contrôle continu connu, examen à venir. */
+const awaitsExam = (subject) => subject.average === null && !subject.exam && subject.ccAverage !== null;
+
+/** Champ « Part de l'examen » et sa note : une hypothèse, que l'estimation remplace si l'étudiant n'y a pas touché. */
+function examShareField(update) {
+  const input = h('input', { id: 'part-examen', type: 'number', min: 5, max: 100, step: 5 });
+  input.value = String(DEFAULT_EXAM_SHARE);
+  const hint = h('p', { class: 'muted small' }, 'La part de l\'examen est une hypothèse, à vérifier : elle dépend de la matière.');
+  let edited = false;
+  input.addEventListener('input', () => { edited = true; update(); });
+  estimateExamShare().then((found) => {
+    if (!found || edited) return;
+    input.value = String(found.percent);
+    hint.textContent = `Part de l'examen estimée d'après ${found.count > 1 ? `${found.count} matières déjà notées` : 'une matière déjà notée'}. Elle peut changer d'une matière à l'autre.`;
+    update();
+  }).catch(() => {}); // sans estimation, l'hypothèse de départ reste affichée comme telle
+  return { input, hint, field: h('div', {}, h('label', { for: 'part-examen' }, 'Part de l\'examen (%)'), input) };
+}
+
+/** « Quelle note me faut-il ? » : la moyenne visée et la part de l'examen se règlent, le résultat suit. */
+function examGoal(subject) {
+  const goal = h('input', { id: 'moyenne-visee', type: 'number', min: 0, max: 20, step: 0.5 });
+  goal.value = '10';
+  const result = h('p', { class: 'name', role: 'status' });
+  const update = () => {
+    // Un champ vidé vaut NaN, pas 0 : la phrase demande alors une valeur.
+    result.textContent = examAdvice(subject.ccAverage, parseFloat(goal.value), parseFloat(share.input.value));
+  };
+  const share = examShareField(update);
+  goal.addEventListener('input', update);
+  update();
+  return section('Quelle note me faut-il ?',
+    h('div', { class: 'goal-fields' }, h('div', {}, h('label', { for: 'moyenne-visee' }, 'Moyenne visée'), goal), share.field),
+    result, share.hint);
+}
+
+/** Moyenne pondérée par les ECTS, ou simple s'ils manquent : le même calcul que generalAverage, côté serveur. */
+function weightedAverage(items) {
+  const rated = items.filter((item) => item.value !== null);
+  if (!rated.length) return null;
+  const weighted = rated.some((item) => item.ects > 0);
+  const weight = (item) => (weighted ? item.ects ?? 0 : 1);
+  return rated.reduce((sum, item) => sum + item.value * weight(item), 0) / rated.reduce((sum, item) => sum + weight(item), 0);
+}
+
+/**
+ * Simulateur : des notes imaginées dans les matières sans moyenne définitive, et la moyenne
+ * générale qu'elles donneraient. Une matière au contrôle continu connu attend sa note
+ * d'examen ; les autres, leur moyenne. Un champ vide laisse la matière comme aujourd'hui.
+ */
+function showSimulator(semester) {
+  const open = semester.subjects.filter((subject) => subject.average === null);
+  const inputs = open.map((_, i) => h('input', { id: `simulation-${i}`, type: 'number', min: 0, max: 20, step: 0.5, inputmode: 'decimal', oninput: () => update() }));
+  const total = h('p', { class: 'sim-total num' });
+  const detail = h('p', { class: 'muted small' });
+  const update = () => {
+    const marks = inputs.map((input) => (input.value ? parseFloat(input.value) : null));
+    const percent = share ? parseFloat(share.input.value) : DEFAULT_EXAM_SHARE;
+    if (marks.some((mark) => mark !== null && !(mark >= 0 && mark <= 20)) || !(percent > 0 && percent <= 100)) {
+      total.textContent = '…';
+      detail.textContent = 'Indique des notes entre 0 et 20, et une part entre 1 et 100 %.';
+      return;
+    }
+    const simulated = weightedAverage(semester.subjects.map((subject) => {
+      const mark = marks[open.indexOf(subject)] ?? null;
+      if (mark === null) return { ects: subject.ects, value: subjectValue(subject) };
+      return { ects: subject.ects, value: awaitsExam(subject) ? subject.ccAverage + (mark - subject.ccAverage) * percent / 100 : mark };
+    }));
+    const now = semester.provisional;
+    const gap = simulated === null || now === null ? 0 : simulated - now;
+    total.textContent = simulated === null ? 'Pas de note' : `${grade(simulated)} / 20`;
+    detail.textContent = marks.every((mark) => mark === null)
+      ? 'Ta moyenne actuelle, contrôle continu compris. Entre une note pour la voir changer.'
+      : now === null
+        ? 'Moyenne simulée.'
+        : `Moyenne simulée, contre ${grade(now)} aujourd'hui, contrôle continu compris (${gap < 0 ? '−' : '+'}${grade(Math.abs(gap))}).`;
+  };
+  const share = open.some(awaitsExam) ? examShareField(update) : null;
+  update();
+  showDialog('Simuler ma moyenne',
+    h('div', { class: 'sim-result', role: 'status' }, total, detail),
+    share && h('div', { class: 'stack' }, h('div', { class: 'goal-fields' }, share.field), share.hint),
+    h('ul', { class: 'rows' }, open.map((subject, i) => h('li', { class: 'sim-row' },
+      h('label', { for: `simulation-${i}` },
+        h('span', { class: 'line name' }, subject.name),
+        h('span', { class: 'line muted small' }, `${awaitsExam(subject) ? 'Note à l\'examen' : 'Moyenne de la matière'}${subject.ccAverage === null ? '' : `, contrôle continu : ${grade(subject.ccAverage)}`}`)),
+      inputs[i]))),
+    h('p', { class: 'muted small' }, `Pondérée par les ECTS.${open.length < semester.subjects.length ? ' Les moyennes déjà définitives comptent telles quelles.' : ''} Rien n'est enregistré.`));
+}
+
 function showSubject(subject) {
   const { dialog, body } = showDialog(subject.name, facts([
     ['Moyenne', subject.average !== null && `${grade(subject.average)} / 20`],
@@ -1048,6 +1200,8 @@ function showSubject(subject) {
     ['Retards', subject.lates > 0 && String(subject.lates)],
     ['Intervenant', subject.teacher],
   ]));
+  // C'est là que la question se pose.
+  if (!schoolYear && awaitsExam(subject)) body.append(examGoal(subject));
   if (subject.rcId) addCourseExtras(subject.rcId, dialog, body, schoolYear);
 }
 
@@ -1071,7 +1225,7 @@ function subjectRow(subject) {
 }
 
 const subjectList = (subjects) => h('ul', { class: 'subjects' },
-  h('li', { class: 'subjects-head', 'aria-hidden': 'true' }, h('span', {}, 'Matière'), h('span', {}, 'Notes'), h('span', {}, 'Moyenne'), h('span', { class: 'num' }, 'ECTS')),
+  h('li', { class: 'subjects-head', 'aria-hidden': 'true' }, h('span', {}, 'Matière'), h('span', {}, 'Notes'), h('span', { class: 'num' }, 'Moyenne'), h('span', { class: 'num' }, 'ECTS')),
   subjects.map(subjectRow));
 
 /**
@@ -1166,7 +1320,7 @@ async function notesView() {
   if (!semesters.length) return [picker && h('div', { class: 'filters' }, picker), empty(schoolYear ? `Aucune note en ${yearLabel(schoolYear)}.` : 'Aucune note pour le moment.')];
 
   let selected = semesters.at(-1);
-  const holder = h('div', { class: 'stack' });
+  const holder = h('div', { class: 'column' });
   const show = () => {
     const subjects = [...selected.subjects].sort(NOTE_SORTS[noteSort].compare);
     // Sous 10 : en tête, dans leur propre bloc, quel que soit le tri choisi.
@@ -1174,6 +1328,9 @@ async function notesView() {
     const others = subjects.filter((subject) => !low.includes(subject));
     holder.replaceChildren(...[
       semesterSummary(selected),
+      // Une année passée, ou une période entièrement notée, n'a plus rien à simuler.
+      !schoolYear && subjects.some((subject) => subject.average === null) && h('div', { class: 'toolbar' },
+        h('button', { type: 'button', onclick: () => showSimulator(selected) }, 'Simuler ma moyenne')),
       low.length > 0 && h('section', { class: 'stack' }, h('h2', { class: 'danger' }, `À surveiller (${low.length})`), subjectList(low)),
       others.length > 0 && section(low.length ? `Les autres matières (${others.length})` : `Matières (${others.length})`, subjectList(others)),
     ].filter(Boolean));
@@ -1194,7 +1351,7 @@ async function notesView() {
     },
   }, Object.entries(NOTE_SORTS).map(([id, option]) => h('option', { value: id, selected: id === noteSort }, option.label)));
   show();
-  return [h('div', { class: 'filters' }, picker, semesters.length > 1 && field('semestre', 'Période', period), field('tri', 'Trier par', sort)), holder];
+  return [h('div', { class: 'filters' }, picker, semesters.length > 1 && field('semestre', 'Période', period), field('tri', 'Trier par', sort)), holder, ...printTools('Imprimer mes notes')];
 }
 
 const monthFormat = new Intl.DateTimeFormat('fr-FR', { ...paris, month: 'long', year: 'numeric' });
@@ -1286,15 +1443,12 @@ function deadlineStrip(projects) {
   const soon = projects.filter((p) => p.date !== null && p.date - now <= HORIZON).sort((a, b) => a.date - b.date);
   if (!soon.length) return null;
   return section('Les 30 prochains jours',
-    h('ol', { class: 'deadline-strip' }, soon.map((p, i) => {
-      const value = Math.max(0, (p.date - now) / HORIZON);
-      const place = `${i % 2 ? 'below' : 'above'}${value > 0.7 ? ' end' : ''}${p.date - now <= 3 * DAY ? ' soon' : ''}`;
-      return withVars(h('li', { class: place },
+    h('ol', { class: 'deadline-strip' }, soon.map((p) => withVars(
+      h('li', { class: p.date - now <= 3 * DAY ? 'soon' : null },
         h('a', { href: `#projet/${p.id}` },
           h('span', { class: 'when' }, capitalize(deadline(p.date))),
           h('span', { class: 'what' }, `${p.type} · ${p.name}`))),
-      { '--value': value });
-    })));
+      { '--value': Math.max(0, (p.date - now) / HORIZON) }))));
 }
 
 async function projectsView() {
@@ -1307,8 +1461,8 @@ async function projectsView() {
   const holder = h('div', { class: 'column' });
   let query = '';
   const show = () => {
-    const needle = query.trim().toLocaleLowerCase('fr');
-    const match = (p) => PROJECT_FILTERS[projectFilter].match(p) && `${p.name} ${p.course}`.toLocaleLowerCase('fr').includes(needle);
+    const needle = plain(query.trim());
+    const match = (p) => PROJECT_FILTERS[projectFilter].match(p) && plain(`${p.name} ${p.course}`).includes(needle);
     const active = running.filter(match);
     const done = finished.filter(match);
     const now = Date.now();
@@ -1340,7 +1494,7 @@ async function projectsView() {
 }
 
 const icsStamp = (t) => new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
-const icsText = (text) => text.replace(/[\;,]/g, (c) => `\\${c}`).replace(/\r?\n/g, '\\n');
+const icsText = (text) => text.replace(/[\\;,]/g, (c) => `\\${c}`).replace(/\r?\n/g, '\\n');
 // Lignes de plus de 75 caractères repliées, comme le veut le format.
 const icsFold = (line) => line.match(/.{1,70}/gu).join('\r\n ');
 
@@ -1436,9 +1590,9 @@ function teamsPage(p) {
   let query = '';
   const filterable = p.teams.some((team) => !team.full) && Boolean(p.groupSize.max);
   const show = () => {
-    const needle = query.trim().toLocaleLowerCase('fr');
+    const needle = plain(query.trim());
     const found = p.teams.filter((team) => (teamFilter === 'toutes' || !filterable || !team.full)
-      && `${team.name} ${team.members.map((m) => m.name).join(' ')}`.toLocaleLowerCase('fr').includes(needle));
+      && plain(`${team.name} ${team.members.map((m) => m.name).join(' ')}`).includes(needle));
     list.replaceChildren(found.length ? h('ul', { class: 'team-grid' }, found.map(card)) : empty('Aucune équipe ne correspond.'));
   };
   show();
@@ -1575,14 +1729,14 @@ async function directoryView() {
       person.group && h('span', { class: 'line muted small' }, person.group),
       /^[^\s@]+@[^\s@]+$/.test(person.email ?? '') && h('a', { class: 'small', href: `mailto:${encodeURI(person.email)}` }, person.email)));
   const show = () => {
-    const needle = query.trim().toLocaleLowerCase('fr');
-    const found = (pools[directoryTab] ?? []).filter((person) => `${person.name} ${person.group ?? ''}`.toLocaleLowerCase('fr').includes(needle));
+    const needle = plain(query.trim());
+    const found = (pools[directoryTab] ?? []).filter((person) => plain(`${person.name} ${person.group ?? ''}`).includes(needle));
     list.replaceChildren(...(found.length ? found.map(card) : [h('li', { class: 'muted' }, 'Personne ne correspond.')]));
   };
   show();
   const search = h('input', { id: 'recherche-annuaire', type: 'search', oninput: (e) => { query = e.target.value; show(); } });
   return [
-    h('div', { class: 'filters' },
+    h('div', { class: 'team-tools' },
       filterChips('Choisir une liste', tabs, directoryTab, (id) => { directoryTab = id; show(); }),
       h('div', { class: 'narrow-field' }, h('label', { for: 'recherche-annuaire' }, 'Chercher une personne ou une promotion'), search)),
     list,
@@ -1643,7 +1797,7 @@ function devicesSection() {
       },
     ),
   }, 'Déconnecter mes autres appareils');
-  return section('Appareils', h('p', { class: 'muted small' }, 'Un téléphone perdu, un ordinateur prêté : ferme d\'ici les sessions ouvertes ailleurs.'), button, done);
+  return section('Appareils', h('p', { class: 'muted small' }, 'Un téléphone perdu, un ordinateur prêté : ferme d\'ici les sessions ouvertes ailleurs.'), h('div', { class: 'toolbar' }, button), done);
 }
 
 async function newsView() {
@@ -1658,11 +1812,10 @@ async function newsView() {
 
 let openFolder = '';
 
-const fileExtension = (file) => file.fileName.match(/\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase() ?? 'Fichier';
-
 const NEW_FOR = 7 * DAY;
 const isNew = (file) => file.date !== null && Date.now() - file.date < NEW_FOR;
 const extensionOf = (file) => file.fileName.match(/\.([a-z0-9]{1,5})$/i)?.[1].toLowerCase() ?? '';
+const fileExtension = (file) => extensionOf(file).toUpperCase() || 'Fichier';
 
 // Le type s'écrit (PDF, DOCX…) sans couleur : l'extension suffit à le reconnaître.
 const typeBadge = (file) => h('span', { class: 'tag file-type' }, fileExtension(file));
@@ -1680,6 +1833,25 @@ function previewKind(file) {
   return ext === 'zip' ? 'zip' : 'none';
 }
 
+/** Texte UTF-8, ou null si ces octets n'en sont pas. `stream` tolère une coupure en plein caractère. */
+function utf8(bytes, stream = false) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream });
+  } catch {
+    return null;
+  }
+}
+
+/** Contenu d'un fichier texte : UTF-16 s'il s'annonce, sinon UTF-8, sinon l'encodage de Windows. */
+function decodeText(bytes, cut) {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return new TextDecoder('utf-16le').decode(bytes);
+  return utf8(bytes, cut) ?? new TextDecoder('windows-1252').decode(bytes);
+}
+
+// Noms de fichiers des archives créées par Windows (page de code 850, absente de TextDecoder).
+const CP850 = 'ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜø£Ø×ƒáíóúñÑªº¿®¬½¼¡«»░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐└┴┬├─┼ãÃ╚╔╩╦╠═╬¤ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀ÓßÔÒõÕµþÞÚÛÙýÝ¯´\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0';
+const cp850 = (bytes) => Array.from(bytes, (b) => (b < 128 ? String.fromCharCode(b) : CP850[b - 128])).join('');
+
 /** Noms des fichiers d'une archive ZIP, lus dans son répertoire central, sans rien décompresser. */
 function zipEntries(buffer) {
   const view = new DataView(buffer);
@@ -1694,11 +1866,11 @@ function zipEntries(buffer) {
   if (end < 0) throw new Error('Archive illisible.');
   const count = view.getUint16(end + 10, true);
   let offset = view.getUint32(end + 16, true);
-  const decoder = new TextDecoder();
   const names = [];
   for (let n = 0; n < count && offset + 46 <= buffer.byteLength && view.getUint32(offset, true) === 0x02014b50; n++) {
     const nameLength = view.getUint16(offset + 28, true);
-    names.push(decoder.decode(new Uint8Array(buffer, offset + 46, Math.min(nameLength, buffer.byteLength - offset - 46))));
+    const name = new Uint8Array(buffer, offset + 46, Math.min(nameLength, buffer.byteLength - offset - 46));
+    names.push(utf8(name) ?? cp850(name));
     offset += 46 + nameLength + view.getUint16(offset + 30, true) + view.getUint16(offset + 32, true);
   }
   return names.filter((name) => !name.endsWith('/')); // les dossiers ne sont pas des fichiers
@@ -1706,7 +1878,7 @@ function zipEntries(buffer) {
 
 async function textPreview(blob) {
   const cut = blob.size > TEXT_PREVIEW_BYTES;
-  const text = await (cut ? blob.slice(0, TEXT_PREVIEW_BYTES) : blob).text();
+  const text = decodeText(new Uint8Array(await blob.slice(0, TEXT_PREVIEW_BYTES).arrayBuffer()), cut);
   return h('div', { class: 'viewer-text' },
     cut && h('p', { class: 'muted small' }, 'Aperçu des 500 premiers Ko : télécharge le fichier pour le lire en entier.'),
     h('pre', {}, text));
@@ -1740,7 +1912,7 @@ const noPreview = (file) => h('div', { class: 'viewer-empty' },
 function openViewer(items, index, opener) {
   let current = index;
   let cached = null;
-  let touch = null;
+  let reading = null; // lecture en cours, annulée dès qu'on passe à un autre fichier
   const title = h('h2', { id: 'viewer-title' });
   const sub = h('p', { class: 'viewer-sub' });
   const body = h('div', { class: 'viewer-body' });
@@ -1764,6 +1936,7 @@ function openViewer(items, index, opener) {
     class: 'viewer',
     'aria-labelledby': 'viewer-title',
     onclose: () => {
+      reading?.abort();
       dialog.remove();
       opener?.focus();
     },
@@ -1771,13 +1944,7 @@ function openViewer(items, index, opener) {
       if (e.key === 'ArrowLeft') go(-1);
       if (e.key === 'ArrowRight') go(1);
     },
-    ontouchstart: (e) => { touch = e.touches[0]; },
-    ontouchend: (e) => {
-      const end = e.changedTouches[0];
-      const dx = end.clientX - (touch?.clientX ?? end.clientX);
-      const dy = end.clientY - (touch?.clientY ?? end.clientY);
-      if (Math.abs(dx) > 70 && Math.abs(dx) > 2 * Math.abs(dy)) go(dx < 0 ? 1 : -1);
-    },
+    ...onSwipe(go),
   },
   h('div', { class: 'viewer-head' },
     h('button', { type: 'button', onclick: () => dialog.close() }, 'Fermer'),
@@ -1789,6 +1956,7 @@ function openViewer(items, index, opener) {
   h('p', { class: 'viewer-hint' }, items.length > 1 ? '← → fichier précédent ou suivant · Échap pour fermer' : 'Échap pour fermer'));
 
   const show = async () => {
+    reading?.abort();
     const { folder, file } = items[current];
     title.textContent = file.title;
     sub.textContent = [folder.name, fileExtension(file), items.length > 1 && `fichier ${current + 1} sur ${items.length}`].filter(Boolean).join(' · ');
@@ -1808,13 +1976,15 @@ function openViewer(items, index, opener) {
     }
     if (kind === 'none') return body.replaceChildren(noPreview(file));
     body.replaceChildren(h('p', { class: 'viewer-empty muted' }, 'Chargement…'));
+    const mine = reading = new AbortController();
     try {
-      const blob = await (await api(named)).blob();
-      if (items[current].file !== file || !dialog.isConnected) return; // un autre fichier entre-temps
+      const blob = await (await api(named, { signal: mine.signal })).blob();
+      const content = kind === 'text' ? await textPreview(blob) : zipPreview(await blob.arrayBuffer());
+      if (mine.signal.aborted) return; // un autre fichier entre-temps
       cached = { file, blob };
-      body.replaceChildren(kind === 'text' ? await textPreview(blob) : zipPreview(await blob.arrayBuffer()));
+      body.replaceChildren(content);
     } catch (e) {
-      if (e.status !== 401 && items[current].file === file) body.replaceChildren(h('p', { class: 'field-error', role: 'alert' }, e.message));
+      if (e.status !== 401 && !mine.signal.aborted) body.replaceChildren(h('p', { class: 'field-error', role: 'alert' }, e.message));
     }
   };
   root.append(dialog);
@@ -1912,9 +2082,9 @@ async function documentsView() {
   };
 
   const showResults = (query) => {
-    const needle = query.trim().toLocaleLowerCase('fr');
+    const needle = plain(query.trim());
     if (!needle) return openFolder ? showFolder(folders.find((f) => f.id === openFolder)) : showNone();
-    const found = flat().filter(({ file }) => file.title.toLocaleLowerCase('fr').includes(needle)).slice(0, 40);
+    const found = flat().filter(({ file }) => plain(file.title).includes(needle)).slice(0, 40);
     explorer.setAttribute('data-open', 'true');
     pane.replaceChildren(h('h2', {}, plural(found.length, 'résultat')), found.length ? fileList(found, true) : empty('Aucun fichier ne correspond.'));
   };
@@ -1942,13 +2112,6 @@ async function documentsView() {
     fresh > 0 && h('span', { class: 'new' }, fresh > 1 ? `${fresh} nouveaux` : '1 nouveau'));
     return h('li', { class: 'flush' }, buttons[folder.id]);
   };
-  explorer.append(
-    h('ul', { class: 'folders rows', 'aria-label': 'Dossiers' }, ordered.flatMap(([name, list]) => [
-      ordered.length > 1 && h('li', { class: 'folder-group' }, name),
-      ...list.map(folderButton),
-    ])),
-    pane);
-
   // Nouveautés de la semaine en tête ; sans nouveauté, les derniers ajouts.
   const dated = flat().filter(({ file }) => file.date).sort(newest);
   const fresh = dated.filter(({ file }) => isNew(file)).slice(0, 8);
@@ -1961,13 +2124,20 @@ async function documentsView() {
     return h('li', {}, card);
   };
 
+  explorer.append(
+    ...(recent.length ? [h('div', { class: 'recents' }, section(fresh.length ? `Nouveautés de la semaine (${fresh.length})` : 'Derniers ajouts', h('ul', { class: 'recent-grid' }, recent.map(recentCard))))] : []),
+    h('ul', { class: 'folders rows', 'aria-label': 'Dossiers' }, ordered.flatMap(([name, list]) => [
+      ordered.length > 1 && h('li', { class: 'folder-group' }, name),
+      ...list.map(folderButton),
+    ])),
+    pane);
+
   const previous = folders.find((folder) => folder.id === openFolder);
   if (previous) showFolder(previous);
   else showNone();
   const search = h('input', { id: 'recherche', type: 'search', oninput: (e) => showResults(e.target.value) });
   return [
     h('div', { class: 'team-tools' }, picker, h('div', { class: 'wide-field' }, h('label', { for: 'recherche' }, 'Rechercher dans tous les dossiers'), search)),
-    recent.length > 0 && section(fresh.length ? `Nouveautés de la semaine (${fresh.length})` : 'Derniers ajouts', h('ul', { class: 'recent-grid' }, recent.map(recentCard))),
     explorer,
   ];
 }
@@ -1987,8 +2157,6 @@ const PALETTE_PAGES = ['accueil', 'agenda', 'notes', 'projets', 'absences', 'doc
 const PALETTE_LIMITS = { Pages: 10, Cours: 5, Rendus: 3, Notes: 4, Documents: 5, Événements: 3, Actualités: 3 };
 const PALETTE_ORDER = Object.keys(PALETTE_LIMITS);
 const goTo = (hash) => () => { location.hash = hash; };
-// Sans accents ni majuscules : « ecole » trouve « École ».
-const plain = (text) => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 
 /** Ce que l'accueil a chargé, rendu cherchable. */
 function paletteItems(data) {
@@ -2166,13 +2334,15 @@ window.addEventListener('keydown', (e) => {
   const typing = ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target?.tagName);
   // Ctrl K (ou Cmd K), ou « / » hors d'un champ. Jamais une deuxième fenêtre par-dessus une autre,
   // mais le raccourci reste à nous : sinon le navigateur ouvrirait sa propre recherche.
-  const shortcut = ((e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'k') || (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey);
+  const modified = e.ctrlKey || e.metaKey || e.altKey;
+  const shortcut = ((e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'k') || (e.key === '/' && !typing && !modified);
   if (shortcut && main?.isConnected) {
     e.preventDefault();
     if (!root.querySelector('dialog')) openPalette();
     return;
   }
-  if (!main?.isConnected || currentView !== 'agenda' || typing) return;
+  // Alt ← est le « Précédent » du navigateur, et une fenêtre ouverte garde ses flèches pour elle.
+  if (!main?.isConnected || currentView !== 'agenda' || typing || modified || root.querySelector('dialog')) return;
   if (e.key === 'ArrowLeft') stepAgenda(-1);
   if (e.key === 'ArrowRight') stepAgenda(1);
 });

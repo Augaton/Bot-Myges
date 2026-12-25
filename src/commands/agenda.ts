@@ -90,8 +90,8 @@ const command: Command = {
             });
 
             try {
-                // Mis en cache une minute (voir mygesData) : naviguer d'une
-                // semaine à l'autre puis revenir ne rappelle pas MyGes.
+                // Mis en cache (voir mygesData) : naviguer d'une semaine à
+                // l'autre puis revenir ne rappelle pas MyGes.
                 const cours = await getTimetable(interaction.user.id, currentToken, start, end);
 
                 // Le rendu canvas part sur un thread dédié : l'event-loop reste

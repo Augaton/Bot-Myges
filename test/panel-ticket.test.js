@@ -4,9 +4,9 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { dist, json } = require('./helpers');
+const { tempDir } = require('./tmp');
 
 const TICKETS = process.env.PANEL_TICKETS_DIR; // dossier temporaire (helpers.js)
 const tickets = dist('utils/panelTicket.js');
@@ -21,7 +21,7 @@ const quiet = (t) => {
     t.mock.method(console, 'error', () => {});
 };
 const token = (access = 'jeton') => ({ token_type: 'bearer', access_token: access, expires_at: Date.now() + 3_600_000 });
-const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'tickets-'));
+const tmp = () => tempDir('tickets-');
 
 test('ticket : une seule fois, dix minutes au plus, illisible sans son secret', async () => {
     const dir = tmp();

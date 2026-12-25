@@ -4,10 +4,7 @@ import { createCanvas, SKRSContext2D } from '@napi-rs/canvas';
 import {
     COL, ellipsize, ensureFonts, fitText, FONT, FONT_BOLD, hexToRgba, roundRect,
 } from './canvasBase';
-import { generalAverage, Subject, toSubject } from './grades';
-
-export { generalAverage, toSubject };
-export type { Subject };
+import { generalAverage, Subject } from './grades';
 
 // --- BARÈME / COULEURS ---
 // Ordre décroissant : la première borne atteinte donne la couleur et la mention.

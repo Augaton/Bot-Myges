@@ -12,6 +12,7 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { writePrivate } from './privateFile';
 import type { GesAuthenticationToken } from '../myges/types/auth';
 
 export const TICKET_TTL_MS = 10 * 60_000;
@@ -95,9 +96,7 @@ export function createTicket(dir: string, userId: string, token: GesAuthenticati
     dropTicket(userId);
     const secret = crypto.randomBytes(32).toString('base64url');
     const file = fileOf(dir, secret);
-    const tmp = `${file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(seal(secret, { token, username, expiresAt: now + TICKET_TTL_MS })), { mode: 0o600 });
-    fs.renameSync(tmp, file);
+    writePrivate(file, JSON.stringify(seal(secret, { token, username, expiresAt: now + TICKET_TTL_MS })));
     pending.set(userId, file);
     return secret;
 }

@@ -4,7 +4,6 @@
 import * as crypto from 'node:crypto';
 
 /** Secret d'un lien : 32 octets aléatoires, en base64url (43 caractères). */
-export const FEED_SECRET = /^[A-Za-z0-9_-]{43}$/;
 export const newFeedSecret = () => crypto.randomBytes(32).toString('base64url');
 
 /** Nom du fichier : l'empreinte du secret, jamais le secret lui-même. */

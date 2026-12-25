@@ -57,8 +57,6 @@ export class AuthService {
       access_token: properties.access_token,
       token_type: properties.token_type || 'bearer',
       expires_in: properties.expires_in,
-      scope: properties.scope,
-      uid: properties.uid,
     };
   }
 }

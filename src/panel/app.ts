@@ -10,7 +10,7 @@ import * as zlib from 'node:zlib';
 import {
     forgetAssignments, getAbsences, getAnnualDocuments, getAssignments, getClasses, getClassmatePhotos, getClassmates, getCourseFiles, getCourses, getEvents, getGrades, getNews, getProfile, getStudentPhoto, getSyllabus, getTeacherPhotos, getTeachers, getTimetable, getCurrentYearFor, getYears,
 } from '../core/mygesData';
-import { BadCredentialsError, FileTooLargeError, MyGesError } from '../myges/errors';
+import { BadCredentialsError, FileTooLargeError, isOutage, MyGesError } from '../myges/errors';
 import { GesAPI } from '../myges/ges-api';
 import { accountKey, VALID_USERNAME } from '../myges/identifier';
 import { DocumentService } from '../myges/services/document';
@@ -38,9 +38,12 @@ const MAX_BODY_BYTES = 4_096;
 const ANNUAL = 'annual';
 const WINDOW_MS = 15 * 60_000;
 const CERT_RELOAD_MS = 6 * 3_600_000;
-// Durée d'agenda que MyGes sert d'une seule requête, vérifiée sur un vrai compte.
 // Durée maximale d'un téléchargement, envoi au client compris.
 const DOWNLOAD_DEADLINE_MS = 5 * 60_000;
+// En passant vite d'un aperçu au suivant, la nouvelle demande arrive avant que la place de
+// la précédente soit rendue : elle l'attend un instant au lieu d'être refusée.
+const SLOT_WAIT_MS = 2_000;
+const SLOT_POLL_MS = 100;
 
 const HEADERS = {
     'Content-Security-Policy':
@@ -80,9 +83,6 @@ class HttpError extends Error {
 }
 
 const UNAVAILABLE = 'MyGES ne répond pas pour le moment. Réessaie dans quelques minutes.';
-
-/** Vrai pour une panne, où aucun mot de passe n'a été testé. */
-const isOutage = (e: unknown) => !(e instanceof MyGesError) || e.status >= 500 || e.status === 429;
 
 function loadStaticFiles() {
     const dir = path.resolve(__dirname, '..', '..', 'assets', 'panel');
@@ -452,9 +452,10 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
 
     /**
      * Adresse de la photo d'une personne que cet étudiant a le droit de voir : lui-même,
-     * sa classe, ses intervenants, les membres de ses projets, y compris ceux des années passées. MyGes répond sur n'importe quel identifiant :
-     * sans ce contrôle, le panel deviendrait un annuaire de toute l'école. L'adresse vient
-     * toujours de MyGes, jamais du navigateur.
+     * sa classe, ses intervenants, les membres de ses projets, y compris ceux des années
+     * passées. MyGes répond sur n'importe quel identifiant : sans ce contrôle, le panel
+     * deviendrait un annuaire de toute l'école. L'adresse vient toujours de MyGes, jamais
+     * du navigateur.
      */
     async function photoAddress(session: Session, who: string): Promise<string | null> {
         if (who === 'moi' || Number(who) === session.uid) {
@@ -488,7 +489,7 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
             if (e instanceof HttpError && e.status === 401) throw e;
             return null;
         });
-        const data = address ? await fetchPhotoBuffer(address, session.token, new Map()) : null;
+        const data = address ? await fetchPhotoBuffer(address, session.token) : null;
         const type = data && imageType(data);
         if (!data || !type) throw new HttpError(404, 'Photo indisponible.');
         res.writeHead(200, { ...HEADERS, 'Content-Type': type, 'Content-Length': data.length, 'Cache-Control': 'no-store' });
@@ -531,10 +532,6 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
         sendJson(res, 200, projectDetail(fresh, id, session.uid));
     }
 
-    /**
-     * Année demandée par `?year=` : l'une de celles que MyGes propose à cet étudiant.
-     * Sans paramètre, l'année en cours.
-     */
     /** Année en cours selon MyGes (voir getCurrentYearFor). */
     const currentYear = (session: Session) => read(session, (t) => getCurrentYearFor(session.key, t));
 
@@ -552,6 +549,10 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
         return load(year);
     }
 
+    /**
+     * Année demandée par `?year=` : l'une de celles que MyGes propose à cet étudiant.
+     * Sans paramètre, l'année en cours.
+     */
     async function askedYear(session: Session, url: URL): Promise<string> {
         const asked = url.searchParams.get('year');
         if (!asked) return currentYear(session);
@@ -575,11 +576,16 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
         return toDocuments(payload);
     }
 
-    async function sendFile(session: Session, url: URL, res: http.ServerResponse, fetchFile: (t: GesAuthenticationToken) => Promise<DownloadedFile>, preview = false) {
+    async function sendFile(session: Session, url: URL, res: http.ServerResponse, fetchFile: (t: GesAuthenticationToken, signal: AbortSignal) => Promise<DownloadedFile>, preview = false) {
         if (res.destroyed) return; // client parti pendant une lecture préalable
         // Aperçu d'un type non pris en charge : refusé avant de lire MyGes pour rien.
         if (preview && !previewType(safeFileName(url.searchParams.get('name') || ''))) throw new HttpError(415, 'Pas d\'aperçu pour ce type de fichier.');
-        const refused = acquireDownload(session.account);
+        let refused = acquireDownload(session.account);
+        for (let waited = 0; refused && waited < SLOT_WAIT_MS; waited += SLOT_POLL_MS) {
+            await new Promise((resolve) => setTimeout(resolve, SLOT_POLL_MS));
+            if (res.destroyed) return;
+            refused = acquireDownload(session.account);
+        }
         if (refused) throw new HttpError(429, refused);
 
         // La place n'est rendue qu'une fois MyGes lu ET le fichier remis, ou le client
@@ -590,13 +596,21 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
         };
         const deadline = setTimeout(() => res.destroy(), DOWNLOAD_DEADLINE_MS);
         deadline.unref();
+        // Client parti : inutile de lire le reste chez MyGes, et sa place peut resservir.
+        const gone = new AbortController();
         res.once('close', () => {
             clearTimeout(deadline);
+            gone.abort();
             done();
         });
 
         try {
-            const { data, fileName } = await read(session, fetchFile);
+            const file = await read(session, (t) => fetchFile(t, gone.signal).catch((e) => {
+                if (gone.signal.aborted) return null;
+                throw e;
+            }));
+            if (!file) return;
+            const { data, fileName } = file;
             // Toujours en pièce jointe et sans type interprétable : un fichier HTML
             // déposé sur MyGes ne s'exécute pas sur l'origine du panel.
             const name = safeFileName(fileName || url.searchParams.get('name') || 'document');
@@ -761,9 +775,9 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
         }
         if (fileRoute?.[2]) {
             const [, source, id] = fileRoute;
-            return sendFile(session(), url, res, (t) => (source === ANNUAL
-                ? DocumentService.downloadAnnualDocument(t, id, MAX_FILE_BYTES)
-                : DocumentService.downloadCourseFile(t, source, id, MAX_FILE_BYTES)), url.searchParams.get('apercu') === '1');
+            return sendFile(session(), url, res, (t, signal) => (source === ANNUAL
+                ? DocumentService.downloadAnnualDocument(t, id, MAX_FILE_BYTES, signal)
+                : DocumentService.downloadCourseFile(t, source, id, MAX_FILE_BYTES, signal)), url.searchParams.get('apercu') === '1');
         }
         const projectRoute = url.pathname.match(/^\/api\/projets\/([\w-]{1,40})(?:\/(consignes|depots)\/([\w-]{1,40}))?$/);
         if (projectRoute) {
@@ -779,9 +793,9 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
             // peut-être aussi le dépôt d'un autre groupe à partir de son numéro.
             const allowed = kind === 'consignes' ? detail.files : detail.steps.flatMap((step) => step.files);
             if (!allowed.some((file) => file.id === fileId)) throw new HttpError(404, 'Fichier introuvable.');
-            return sendFile(s, url, res, (t) => (kind === 'consignes'
-                ? ProjectService.downloadProjectFile(t, fileId, MAX_FILE_BYTES)
-                : ProjectService.downloadStepFile(t, fileId, MAX_FILE_BYTES)));
+            return sendFile(s, url, res, (t, signal) => (kind === 'consignes'
+                ? ProjectService.downloadProjectFile(t, fileId, MAX_FILE_BYTES, signal)
+                : ProjectService.downloadStepFile(t, fileId, MAX_FILE_BYTES, signal)));
         }
         if (fileRoute) return sendJson(res, 200, await documentFiles(session(), fileRoute[1], url));
         throw new HttpError(404, 'Page introuvable.');
@@ -802,7 +816,7 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
         });
     };
     const server = tls
-        ? https.createServer({ ...readTls(tls), minVersion: 'TLSv1.2' }, handler)
+        ? https.createServer({ ...readTls(tls), minVersion: 'TLSv1.2', handshakeTimeout: 10_000 }, handler)
         : http.createServer(handler);
     if (tls) {
         // Un certificat d'adresse IP ne dure que 6 jours : son renouvellement ne doit

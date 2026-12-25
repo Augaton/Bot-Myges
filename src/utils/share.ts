@@ -43,7 +43,9 @@ const shareLimiter = new RateLimiter(3, 60_000);
 
 /** Motif du refus de partager, ou null si le partage est permis. */
 function shareRefusal(i: ButtonInteraction): string | null {
-    if (i.inGuild() && !i.memberPermissions?.has(PermissionFlagsBits.SendMessages)) {
+    // Dans un fil, c'est un autre droit qui compte.
+    const needed = i.channel?.isThread() ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages;
+    if (i.inGuild() && !i.memberPermissions?.has(needed)) {
         return "❌ Tu n'as pas le droit d'écrire dans ce salon.";
     }
     return shareLimiter.hit(i.user.id) ? null : '⏳ Tu as déjà beaucoup partagé. Réessaie dans une minute.';

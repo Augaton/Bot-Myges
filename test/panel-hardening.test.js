@@ -193,6 +193,29 @@ test('téléchargement : la place reste prise tant que le client n\'a pas fini d
     assert.strictEqual((await call('GET', '/api/documents/42/7', { cookie })).status, 200);
 });
 
+test('téléchargement : aperçu quitté, la lecture chez MyGes s\'arrête et le suivant passe sans refus', { timeout: 10_000 }, async (t) => {
+    quiet(t);
+    let stopped = 0;
+    // Fichier lent : comme le vrai fetch, il n'échoue que si la lecture est annulée.
+    kordis((url, init) => {
+        if (url.includes('/files/8')) return new Response('%PDF');
+        if (!url.includes('/files/7')) return null;
+        return new Promise((_, reject) => init.signal.addEventListener('abort', () => { stopped++; reject(init.signal.reason); }));
+    });
+    const cookie = cookieOf(await login('presse', 'bon', '198.51.100.26'));
+    const slow = http.request({ host: '127.0.0.1', port, path: '/api/documents/42/7', headers: { Cookie: cookie, 'X-Forwarded-For': '198.51.100.26' }, agent: false });
+    slow.on('error', () => {});
+    slow.end();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    // La demande suivante arrive avant que le départ du client soit connu.
+    const next = call('GET', '/api/documents/42/8', { cookie });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    slow.destroy();
+    assert.strictEqual((await next).status, 200);
+    assert.strictEqual(stopped, 1, 'une seule lecture, annulée, sans nouvelle tentative');
+    assert.strictEqual(console.error.mock.callCount(), 0, 'un client parti n\'est pas une panne');
+});
+
 test('redirection d\'une réponse MyGes vers une adresse interne : refusée', async () => {
     const calls = [];
     globalThis.fetch = async (url) => {

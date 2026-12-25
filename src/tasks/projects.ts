@@ -107,12 +107,12 @@ export async function checkNewProjects(client: Client) {
 
                 const embed = new EmbedBuilder()
                     .setTitle('🚨 NOUVEAU PROJET !')
-                    .setDescription(`Nouveau projet en **${md(String(p.course_name ?? ''))}**`)
+                    .setDescription(`Nouveau projet en **${md(String(p.course_name ?? '')).slice(0, 1024)}**`)
                     .setColor(0xff0000)
                     .addFields(
                         { name: 'Nom', value: md(String(p.name || 'Sans titre')).slice(0, 1024), inline: true },
-                        { name: `📅 ${typeStep}`, value: dateStr, inline: true },
-                        { name: 'Objectif', value: md(snippet(p.project_teaching_goals, 500)) || 'Voir MyGes' }
+                        { name: `📅 ${typeStep}`.slice(0, 256), value: dateStr, inline: true },
+                        { name: 'Objectif', value: md(snippet(p.project_teaching_goals, 500)).slice(0, 1024) || 'Voir MyGes' }
                     )
                     .setFooter({ text: 'Alerte MyGes' })
                     .setTimestamp();

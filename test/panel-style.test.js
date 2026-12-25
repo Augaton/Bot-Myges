@@ -12,7 +12,7 @@ const app = fs.readFileSync(path.join(dir, 'app.js'), 'utf-8');
 
 const hexTokens = (block) => Object.fromEntries([...block.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})\b/gi)].map((m) => [m[1], m[2]]));
 const lightBlock = css.match(/^:root \{[\s\S]*?\n\}/m)[0];
-const darkBlock = css.match(/@media \(prefers-color-scheme: dark\) \{\s*:root \{([\s\S]*?)\n  \}/)[1];
+const darkBlock = css.match(/@media screen and \(prefers-color-scheme: dark\) \{\s*:root \{([\s\S]*?)\n  \}/)[1];
 const themes = { clair: hexTokens(lightBlock), sombre: { ...hexTokens(lightBlock), ...hexTokens(darkBlock) } };
 
 const luminance = (hex) => {
@@ -65,7 +65,7 @@ test('style : couleurs et rayons passent par les jetons', () => {
     // Hors des jetons, des couleurs de campus (écrites aussi sur l'image de /agenda) et de la visionneuse.
     const components = css
         .replace(/^:root \{[\s\S]*?\n\}/m, '')
-        .replace(/@media \(prefers-color-scheme: dark\) \{[\s\S]*?\n\}/g, '')
+        .replace(/@media screen and \(prefers-color-scheme: dark\) \{[\s\S]*?\n\}/g, '')
         .replace(/^\.c-\w+ \{[^}]*\}/gm, '')
         .replace(/dialog\.viewer \{[\s\S]*?\n\}/, '');
     const colours = [...components.matchAll(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/gi)].map((m) => m[0]);
@@ -81,4 +81,23 @@ test('style : un survol ne remet jamais un fond, sauf le fond de survol', () => 
     const hovers = [...css.matchAll(/([^{}]*:hover[^{}]*)\{([^}]*)\}/g)]
         .filter((m) => /(^|;|\s)background:\s*var\(--(?!hover\b)/.test(m[2]));
     assert.deepStrictEqual(hovers.map((m) => m[1].trim()), []);
+});
+
+test('style : le thème sombre ne s\'imprime pas', () => {
+    // Un relevé imprimé depuis un ordinateur en thème sombre sortirait sinon en clair sur papier blanc.
+    const schemes = [...css.matchAll(/@media ([^{]*prefers-color-scheme: dark[^{]*)\{/g)].map((m) => m[1].trim());
+    assert.ok(schemes.length > 0);
+    assert.deepStrictEqual([...new Set(schemes)], ['screen and (prefers-color-scheme: dark)']);
+});
+
+test('style : sur téléphone, un dossier ouvert ou une recherche prend la place des nouveautés', () => {
+    const narrow = css.slice(css.indexOf('@media (max-width: 899px)'));
+    assert.match(narrow, /\.explorer\[data-open\] :is\(\.folders, \.recents\) \{ display: none; \}/);
+});
+
+test('style : les étiquettes de la frise des rendus restent dans le flux', () => {
+    // Placées une à une près de leur point, celles de deux rendus proches se recouvraient.
+    const labels = [...css.matchAll(/\.deadline-strip[^{}]*\b(?:a|li)\s*\{([^}]*)\}/g)];
+    assert.ok(labels.length > 0);
+    for (const [rule, body] of labels) assert.doesNotMatch(body, /position:\s*absolute/, rule);
 });

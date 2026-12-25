@@ -1,10 +1,9 @@
 // Prépare un environnement isolé AVANT de charger le code du bot : base de
 // données temporaire et clé de chiffrement de test (prioritaires sur le .env).
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
+const { tempDir } = require('./tmp');
 
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'botmyges-test-'));
+const dir = tempDir('botmyges-test-');
 process.env.DB_FILE = path.join(dir, 'saved_data.json');
 process.env.CAMPUS_FILE = path.join(dir, 'campus.json');
 process.env.PANEL_TICKETS_DIR = path.join(dir, 'panel_tickets');

@@ -108,7 +108,9 @@ export function getNextStep(project: any) {
 }
 
 // --- Formater le nom du campus (ex: NATION1 -> Nation 1) ---
-export function formatCampus(rawCampus: string): string {
+// Distinct de campusOf (campuses.ts) : les alertes d'agenda mémorisent ce texte. Le changer
+// annoncerait un faux changement de salle à tous ceux qui ont cours sur un campus renommé.
+function formatCampus(rawCampus: string): string {
     if (!rawCampus) return '';
 
     // On met tout en minuscule sauf la 1ère lettre
@@ -186,6 +188,16 @@ const parisClock = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', 
 export function hasDeadlineTime(at: number): boolean {
     return Number.isFinite(at) && at % 86_400_000 !== 0 && parisClock.format(at) !== '00:00';
 }
+
+/** Le groupe de l'étudiant (`uid` : son identifiant MyGES) dans ce projet, s'il en a un. */
+export function ownGroup(project: any, uid: number | null) {
+    if (uid === null || !Array.isArray(project?.groups)) return null;
+    return project.groups.find((g: any) => Array.isArray(g?.project_group_students) && g.project_group_students.some((s: any) => Number(s?.u_id) === uid)) ?? null;
+}
+
+/** Changer d'équipe n'a de sens qu'en choix libre, tant que le projet est en cours. */
+export const groupChoiceOpen = (project: any): boolean =>
+    !!getNextStep(project) && /libre/i.test(String(project?.project_type_group ?? ''));
 
 /** Échéance pour Discord, dans le fuseau de chacun : date et heure, ou date seule. */
 export function discordDeadline(at: number): string {

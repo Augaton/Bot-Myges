@@ -5,9 +5,9 @@ const assert = require('node:assert');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { dist, json, redirect } = require('./helpers');
+const { tempDir } = require('./tmp');
 
 const { createPanel } = dist('panel/app.js');
 const { Sessions } = dist('panel/sessions.js');
@@ -69,7 +69,7 @@ function call({ port }, method, url, { body, cookie } = {}) {
     });
 }
 
-const tempFile = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'panel-sessions-')), 'panel_sessions.json');
+const tempFile = () => path.join(tempDir('panel-sessions-'), 'panel_sessions.json');
 const login = (panel, remember) => call(panel, 'POST', '/api/login', { body: { username: USERNAME, password: 'motdepasse', remember } });
 const cookieOf = (res) => res.headers['set-cookie'][0].split(';')[0];
 const quiet = (t) => {

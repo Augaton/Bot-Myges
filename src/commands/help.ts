@@ -69,7 +69,7 @@ const command: Command = {
             .addFields(
                 { name: '🔐 Compte', value: '` /login ` : Se connecter (via formulaire sécurisé)\n` /panel ` : Le panel web et ton abonnement calendrier\n` /logout ` : Se déconnecter et supprimer tes données' },
                 { name: '📅 Au quotidien', value: '` /agenda ` : Ta semaine en image, le prochain cours en tête\n` /notes ` : Tes moyennes par matière en image' },
-                { name: '🔒 Pour toi seul', value: '` /alertes ` : Notes, absences, rendus et agenda en MP\n` /campus ` : Adresses et codes d\'accès des campus' },
+                { name: '🔒 Pour toi seul', value: '` /alertes ` : Notes, absences, rendus, agenda, supports de cours et événements en MP\n` /campus ` : Adresses et codes d\'accès des campus' },
                 { name: '🌐 Dans le panel', value: 'Absences, projets, documents, profil, annuaire, actualités et événements : ` /panel ` te donne le lien.' },
                 { name: '⚙️ Administrateurs', value: '` /config ` : Salons du bot et tableau de bord à boutons, pour que personne n\'ait de commande à taper' },
                 { name: '🖥️ État', value: `MyGES : ${await mygesStatus()}\nBot ${BOT_VERSION}, en ligne depuis ${formatUptime(process.uptime())}` },

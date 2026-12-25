@@ -17,7 +17,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { log, logError } from './logger';
 import { renderDayImage, renderWeekImage } from './agendaImage';
-import { renderNotesOverview, renderSubjectCard, Subject } from './notesImage';
+import { renderNotesOverview, renderSubjectCard } from './notesImage';
+import type { Subject } from './grades';
 
 // `.js` après build, `.ts` en dev (Node exécute le TypeScript nativement) :
 // on s'aligne sur l'extension de ce fichier-ci.

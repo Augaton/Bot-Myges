@@ -4,12 +4,12 @@ const assert = require('node:assert');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const { dist, json, redirect } = require('./helpers');
+const { tempDir } = require('./tmp');
 
 // Avant tout chargement du bot : le dossier est lu une fois, au démarrage.
-const FEEDS = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-feeds-'));
+const FEEDS = tempDir('panel-feeds-');
 process.env.PANEL_FEEDS_DIR = FEEDS;
 
 const store = dist('core/store.js');
@@ -148,10 +148,16 @@ test('nouveau lien : l\'ancien cesse de fonctionner ; la mise à jour suit l\'ag
 
     courseName = 'Cours déplacé';
     mygesData.forgetUser('abo');
-    fs.writeFileSync(path.join(FEEDS, 'orphelin.json'), '{}');
+    const orphan = `${'a'.repeat(64)}.json`;
+    fs.writeFileSync(path.join(FEEDS, orphan), '{}');
+    // PANEL_FEEDS_DIR mal réglé (racine du projet, dossier des tickets) : rien d'autre ne part.
+    const others = ['.env', 'saved_data.json', `connexion-${'b'.repeat(64)}.json`];
+    for (const name of others) fs.writeFileSync(path.join(FEEDS, name), 'x');
     await runFeedRefresh();
+    assert.deepStrictEqual(others.filter((name) => !fs.existsSync(path.join(FEEDS, name))), []);
+    for (const name of others) fs.rmSync(path.join(FEEDS, name));
     assert.match((await feed(fresh)).text, /Cours déplacé/);
-    assert.ok(!fs.existsSync(path.join(FEEDS, 'orphelin.json')));
+    assert.ok(!fs.existsSync(path.join(FEEDS, orphan)));
     courseName = 'Réseaux avancés';
 });
 

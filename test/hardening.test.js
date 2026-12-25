@@ -3,11 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const { dist, mockFetch, json } = require('./helpers');
+const { tempDir } = require('./tmp');
 
 const token = { token_type: 'bearer', access_token: 't' };
 
@@ -62,11 +62,11 @@ test('photo : une redirection hors de MyGes est refusée, celle vers MyGes suivi
     const to = (location) => new Response(null, { status: 302, headers: { location } });
 
     let calls = mockFetch([to('http://169.254.169.254/secret')]);
-    assert.strictEqual(await fetchPhotoBuffer('https://api.kordis.fr/a.jpg', token, new Map()), null);
+    assert.strictEqual(await fetchPhotoBuffer('https://api.kordis.fr/a.jpg', token), null);
     assert.strictEqual(calls.length, 1);
 
     calls = mockFetch([to('https://ges-dl.kordis.fr/a.jpg'), new Response('img')]);
-    assert.strictEqual((await fetchPhotoBuffer('https://api.kordis.fr/b.jpg', token, new Map())).toString(), 'img');
+    assert.strictEqual((await fetchPhotoBuffer('https://api.kordis.fr/b.jpg', token)).toString(), 'img');
     assert.strictEqual(calls[1].url, 'https://ges-dl.kordis.fr/a.jpg');
 });
 
@@ -78,12 +78,13 @@ test('réponse JSON démesurée refusée sans être chargée', async () => {
 });
 
 /** Faux clic sur « Partager ». */
-function shareClick({ userId = 'u1', canSend = true, guild = true } = {}) {
+function shareClick({ userId = 'u1', canSend = true, guild = true, channel = null } = {}) {
     const sent = { replies: [], followUps: [] };
     return Object.assign(sent, {
         i: {
             user: { id: userId, tag: userId },
             channelId: 'c',
+            channel,
             inGuild: () => guild,
             memberPermissions: guild ? { has: () => canSend } : null,
             message: { attachments: new Map(), embeds: [], content: 'vue' },
@@ -100,6 +101,24 @@ test('partage : refusé à qui n\'a pas le droit d\'écrire dans le salon', asyn
     await handleShare(click.i);
     assert.strictEqual(click.followUps.length, 0);
     assert.match(click.replies[0].content, /droit d'écrire/);
+});
+
+test('partage : dans un fil, c\'est le droit d\'écrire dans les fils qui compte', async (t) => {
+    const { handleShare } = dist('utils/share.js');
+    const { PermissionFlagsBits } = require('discord.js');
+    t.mock.method(console, 'log', () => {});
+    const channel = { isThread: () => true };
+    const only = (flag) => ({ has: (asked) => asked === flag });
+
+    const refused = shareClick({ userId: 'fil1', channel });
+    refused.i.memberPermissions = only(PermissionFlagsBits.SendMessages);
+    await handleShare(refused.i);
+    assert.strictEqual(refused.followUps.length, 0);
+
+    const allowed = shareClick({ userId: 'fil2', channel });
+    allowed.i.memberPermissions = only(PermissionFlagsBits.SendMessagesInThreads);
+    await handleShare(allowed.i);
+    assert.strictEqual(allowed.followUps.length, 1);
 });
 
 test('partage : limité en fréquence', async (t) => {
@@ -136,11 +155,28 @@ test('collecteur : arrêté avant que le jeton d\'interaction n\'expire, même s
 test('fichiers sensibles : droits resserrés au démarrage', (t) => {
     const { tightenPermissions } = dist('core/store.js');
     t.mock.method(console, 'log', () => {});
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'perm-')), 'secret');
+    const file = path.join(tempDir('perm-'), 'secret');
     fs.writeFileSync(file, 'x', { mode: 0o644 });
     fs.chmodSync(file, 0o644);
     tightenPermissions([file, `${file}.absent`]);
     assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+});
+
+test('fichier privé : droits 600 même sur un ancien temporaire ; un échec laisse l\'ancien intact', () => {
+    const { writePrivate } = dist('utils/privateFile.js');
+    const file = path.join(tempDir('prive-'), 'secret');
+    fs.writeFileSync(`${file}.tmp`, 'reste d\'un arrêt brutal');
+    fs.chmodSync(`${file}.tmp`, 0o644);
+    writePrivate(file, 'un');
+    assert.strictEqual(fs.readFileSync(file, 'utf-8'), 'un');
+    assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600);
+
+    // Renommage impossible (la cible est un dossier) : l'erreur remonte, sans temporaire oublié.
+    const folder = path.join(path.dirname(file), 'dossier');
+    fs.mkdirSync(folder);
+    assert.throws(() => writePrivate(folder, 'deux'));
+    assert.ok(fs.statSync(folder).isDirectory());
+    assert.ok(!fs.existsSync(`${folder}.tmp`));
 });
 
 test('/campus : une session en mémoire dont MyGes refuse le jeton ne donne plus les codes', async () => {
@@ -169,7 +205,7 @@ test('empreintes : deux étudiants ayant la même note n\'ont pas la même empre
     for (const id of Object.keys(data.users)) delete data.users[id];
     for (const id of ['e1', 'e2']) {
         data.users[id] = { user: encrypt(id), pass: encrypt('x') };
-        Object.assign(store.getUserAlerts(data, id), { reminders: false, agenda: false, digest: false });
+        Object.assign(store.getUserAlerts(data, id), { reminders: false, agenda: false, digest: false, documents: false, events: false });
     }
     store.saveData(data);
     const body = (u) => (u.includes('grades') ? [{ course: 'Web', trimester_name: 'T1', grades: [12] }] : [{ course_name: 'Web', date: 1000 }]);

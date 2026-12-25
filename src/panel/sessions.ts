@@ -15,6 +15,7 @@ import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import { forgetUser } from '../core/mygesData';
 import { log, logError } from '../utils/logger';
+import { writePrivate } from '../utils/privateFile';
 import type { GesAuthenticationToken } from '../myges/types/auth';
 
 const IDLE_MS = 30 * 60_000;
@@ -294,14 +295,10 @@ export class Sessions {
         }
     }
 
-    /** Écriture atomique : jamais de fichier à moitié écrit, jamais lisible par un autre compte. */
     private save() {
         if (!this.file) return;
-        const tmp = `${this.file}.tmp`;
         try {
-            fs.writeFileSync(tmp, JSON.stringify({ version: 1, sessions: Object.fromEntries(this.sealed), revoked: this.revoked }), { mode: 0o600 });
-            fs.renameSync(tmp, this.file);
-            fs.chmodSync(this.file, 0o600);
+            writePrivate(this.file, JSON.stringify({ version: 1, sessions: Object.fromEntries(this.sealed), revoked: this.revoked }));
         } catch (e: any) {
             // Sessions toujours valables en mémoire : seul un redémarrage les perdrait.
             logError('PANEL', `Écriture des sessions impossible (${e?.code ?? 'erreur'}).`);

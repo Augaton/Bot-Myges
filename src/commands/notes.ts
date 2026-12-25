@@ -10,9 +10,8 @@ import { log, logError } from '../utils/logger';
 import { apiErrorMessage, sessionFor } from '../utils/replies';
 import { shareRow, SHARE_ID } from '../utils/share';
 import { limitLifetime, tooManyClicks } from '../utils/collector';
-import {
-    generalAverage, shortAverage, Subject, subjectColor, subjectEmoji, toSubject,
-} from '../utils/notesImage';
+import { generalAverage, Subject, toSubject } from '../utils/grades';
+import { shortAverage, subjectColor, subjectEmoji } from '../utils/notesImage';
 import { renderNotesOverviewAsync, renderSubjectCardAsync } from '../utils/renderPool';
 
 // Discord limite un menu déroulant à 25 options.

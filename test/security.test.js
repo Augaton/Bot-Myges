@@ -104,16 +104,9 @@ test('photo : un fichier démesuré est ignoré, annoncé ou non', async (t) => 
     t.mock.method(console, 'error', () => {});
     const big = 'x'.repeat(3 * 1024 * 1024);
     mockFetch([new Response('x', { headers: { 'content-length': String(big.length) } })]);
-    assert.strictEqual(await fetchPhotoBuffer('https://api.kordis.fr/a.jpg', token, new Map()), null);
+    assert.strictEqual(await fetchPhotoBuffer('https://api.kordis.fr/a.jpg', token), null);
     mockFetch([new Response(big)]);
-    assert.strictEqual(await fetchPhotoBuffer('https://api.kordis.fr/b.jpg', token, new Map()), null);
-});
-
-test('photo : le cache d\'une navigation reste borné', async () => {
-    const cache = new Map();
-    mockFetch(Array.from({ length: 40 }, () => new Response('x')));
-    for (let i = 0; i < 40; i++) await fetchPhotoBuffer(`https://api.kordis.fr/${i}.jpg`, token, cache);
-    assert.ok(cache.size <= 30);
+    assert.strictEqual(await fetchPhotoBuffer('https://api.kordis.fr/b.jpg', token), null);
 });
 
 test('journal : un saut de ligne venu de MyGes ne fabrique pas de fausse ligne', (t) => {

@@ -4,6 +4,9 @@ import { createCanvas, SKRSContext2D } from '@napi-rs/canvas';
 import {
     COL, ensureFonts, fitText, FONT, FONT_BOLD, hexToRgba, measureContext, roundRect, wrapAt,
 } from './canvasBase';
+import { campusOf } from './campuses';
+import { sameDay } from './datePicker';
+import { courseName } from './format';
 
 // --- COULEURS PAR CAMPUS ---
 const CAMPUS_COLORS: Record<string, string> = {
@@ -35,10 +38,6 @@ interface Course {
 }
 
 // --- Helpers ---
-function cleanName(raw: string): string {
-    return (raw || 'Cours').replace(/^T\d+\s-\s/i, '').trim();
-}
-
 function fmtHM(d: Date): string {
     return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Paris' });
 }
@@ -51,27 +50,9 @@ function dayHeader(d: Date): { label: string; date: string } {
     };
 }
 
-function sameDay(a: Date, b: Date): boolean {
-    return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-}
-
-// Normalise le libellé de campus renvoyé par l'API en une clé stable.
-function campusKey(raw: string, distanciel: boolean): string {
-    if (distanciel) return 'Distanciel';
-    if (!raw) return 'Autre';
-    const s = raw.toLowerCase().replace(/[\s_-]/g, '');
-    if (s.includes('nation1')) return 'Nation 1';
-    if (s.includes('nation2')) return 'Nation 2';
-    if (s.includes('voltaire1')) return 'Voltaire 1';
-    if (s.includes('voltaire2')) return 'Voltaire 2';
-    if (s.includes('erard')) return 'Erard';
-    if (s.includes('rauch')) return 'Rauch';
-    return raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
-}
-
 // Normalise un item d'agenda MyGes vers notre structure interne.
 function toCourse(raw: any): Course {
-    const name = cleanName(raw.name);
+    const name = courseName(raw);
     const distanciel = raw.modality === 'Distanciel' || (raw.rooms && raw.rooms.some((r: any) => (r.name || '').toLowerCase().includes('distanciel')));
     const exam = /examen|partiel|soutenance|rattrapage|final/i.test(raw.name || '');
     let rooms = '';
@@ -85,7 +66,7 @@ function toCourse(raw: any): Course {
         start: new Date(raw.start_date),
         end: new Date(raw.end_date),
         rooms,
-        campusKey: campusKey(campusRaw, distanciel),
+        campusKey: distanciel ? 'Distanciel' : campusOf(campusRaw)?.name ?? 'Autre',
         teacher: raw.teacher ? String(raw.teacher).replace('M. ', '').replace('Mme ', '') : '',
         distanciel,
         exam,

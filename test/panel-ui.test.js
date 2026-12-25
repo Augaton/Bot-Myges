@@ -5,10 +5,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const http = require('node:http');
-const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 const { dist, json, redirect } = require('./helpers');
+const { tempDir } = require('./tmp');
 
 const { createPanel } = dist('panel/app.js');
 const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'panel', 'app.js'), 'utf-8');
@@ -57,7 +57,7 @@ class El {
 let port;
 let server;
 test.before(() => new Promise((resolve) => {
-    const sessionsFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'panel-ui-')), 'panel_sessions.json');
+    const sessionsFile = path.join(tempDir('panel-ui-'), 'panel_sessions.json');
     server = createPanel({ trustProxy: false, sessionsFile, ticketsDir: process.env.PANEL_TICKETS_DIR });
     server.listen(0, '127.0.0.1', () => {
         port = server.address().port;
@@ -72,8 +72,9 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
     let rawCookie = '';
     const blobs = [];
     const requests = [];
+    const aborted = [];
     let failure = null;
-    const send = (url, { method = 'GET', headers = {}, body } = {}) => new Promise((resolve, reject) => {
+    const send = (url, { method = 'GET', headers = {}, body, signal } = {}) => new Promise((resolve, reject) => {
         requests.push(url);
         if (failure) {
             const { status, html } = failure;
@@ -97,6 +98,7 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
             });
         });
         req.on('error', reject);
+        signal?.addEventListener('abort', () => { aborted.push(url); req.destroy(signal.reason); });
         req.end(body);
     });
 
@@ -121,6 +123,7 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
         navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } },
         Blob,
         TextDecoder,
+        AbortController,
     });
     if (clock) vm.runInContext(`Date.now = () => ${clock}`, context); // l'heure vue par le panel
     vm.runInContext(source, context);
@@ -135,6 +138,7 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
         blobs,
         copied,
         requests,
+        aborted,
         windowListeners,
         documentListeners,
         setClock: (time) => vm.runInContext(`Date.now = () => ${time}`, context),
@@ -334,6 +338,61 @@ test('navigation : menu Plus, flèches du clavier et semaine suivante précharg�
     assert.notStrictEqual(page.text().match(/Semaine du .+? au \S+ \S+/)[0], before);
 });
 
+test('agenda : seuls une flèche seule et un balayage à un doigt changent de semaine', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const today = new Date();
+    today.setHours(10, 30, 0, 0); // toujours dans la semaine affichée, même un dimanche soir
+    mygesMock([['/agenda', () => json(200, { result: [{ ...course(1, 0, 'T1 - Réseaux'), start_date: today.getTime(), end_date: today.getTime() + 2 * H }] })]]);
+    const page = browser();
+    await page.settle();
+    await page.signIn('gestes', 'bon');
+    await page.go('agenda');
+    const week = () => page.text().match(/Semaine du .+? au \S+ \S+/)[0];
+    const start = week();
+    const key = async (extra) => { page.windowListeners.keydown({ key: 'ArrowRight', target: {}, ...extra }); await page.settle(); };
+    const main = () => page.byId('contenu');
+    const point = (clientX) => ({ clientX, clientY: 300 });
+    const lift = async (clientX) => { await main().fire('touchend', { changedTouches: [point(clientX)] }); await page.settle(); };
+
+    await key({ altKey: true }); // « Suivant » du navigateur
+    assert.strictEqual(week(), start, 'Alt + flèche');
+
+    await page.root.all((e) => e.className.startsWith('event'))[0].click();
+    assert.ok(page.root.querySelector('dialog'), 'détail du cours ouvert');
+    await key();
+    assert.strictEqual(week(), start, 'flèche dans une fenêtre ouverte');
+    await page.root.querySelector('dialog').close();
+
+    // Zoom : deux doigts posés, le second levé loin du premier.
+    await main().fire('touchstart', { touches: [point(300)] });
+    await main().fire('touchstart', { touches: [point(300), point(120)] });
+    await lift(60);
+    await lift(340);
+    assert.strictEqual(week(), start, 'zoom à deux doigts');
+
+    // Page zoomée : un doigt la déplace.
+    page.window.visualViewport = { scale: 2 };
+    await main().fire('touchstart', { touches: [point(300)] });
+    await lift(100);
+    assert.strictEqual(week(), start, 'déplacement dans une page zoomée');
+
+    page.window.visualViewport = { scale: 1 };
+    await main().fire('touchstart', { touches: [point(300)] });
+    await lift(100);
+    const next = week();
+    assert.notStrictEqual(next, start, 'balayage à un doigt');
+    await main().fire('touchstart', { touches: [point(100)] });
+    await lift(300);
+    assert.strictEqual(week(), start, 'balayage inverse');
+});
+
+test('projets : le texte d\'une échéance .ics est échappé comme celui de l\'agenda', () => {
+    const { escapeText } = dist('utils/ics.js');
+    const { context } = browser();
+    context.sample = 'TP C:\\src ; notes, plan\nsuite';
+    assert.strictEqual(vm.runInContext('icsText(sample)', context), escapeText(context.sample));
+});
+
 test('agenda : grille placée selon l\'heure de Paris, examen signalé par écrit, plus de liste à part', async (t) => {
     t.mock.method(console, 'log', () => {});
     const start = new Date();
@@ -390,6 +449,8 @@ test('documents : dossiers, catégories et recherche', async (t) => {
     assert.doesNotMatch(page.text(), /Guide 3/);
     await search.fire('input', { target: { value: 'introuvable' } });
     assert.match(page.text(), /Aucun fichier ne correspond/);
+    await search.fire('input', { target: { value: 'CALÉND' } }); // ni majuscules ni accents
+    assert.match(page.text(), /1 résultat /);
 });
 
 /** Archive ZIP minimale : le répertoire central et sa fin, ce que lit l'aperçu. */
@@ -423,6 +484,10 @@ test('documents : aperçu de chaque fichier, flèches pour passer au suivant, fi
     assert.match(page.text(), /Nouveautés de la semaine \(5\)/);
     assert.match(page.folder('Réseaux').textContent, /6 fichiers 5 nouveaux/);
     await page.folder('Réseaux').click();
+    // Sur téléphone, le dossier ouvert remplace les nouveautés : elles sont dans l'explorateur, que la feuille de style replie.
+    const explorer = page.root.all((e) => e.className === 'explorer')[0];
+    assert.strictEqual(explorer.attrs['data-open'], 'true');
+    assert.match(explorer.all((e) => e.className === 'recents')[0].textContent, /Nouveautés de la semaine/);
 
     const viewer = () => page.root.all((e) => e.tag === 'dialog' && e.className === 'viewer')[0];
     const opener = page.root.all((e) => e.className === 'pv' && e.attrs['aria-label'] === 'Aperçu de Cours 1')[0];
@@ -463,6 +528,63 @@ test('documents : aperçu de chaque fichier, flèches pour passer au suivant, fi
     await viewer().close();
     assert.strictEqual(viewer(), undefined);
     assert.ok(opener.focused, 'le focus revient au bouton qui a ouvert l\'aperçu');
+});
+
+test('documents : l\'aperçu lit les accents de Windows, dans un texte comme dans une archive', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const files = {
+        1: Buffer.from('-- Requête d\'un élève', 'latin1'),
+        2: Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('élève;note', 'utf16le')]),
+        // Coupé à 512 Ko au milieu d'un « é » : reste lu comme de l'UTF-8.
+        3: Buffer.from(`a${'é'.repeat(300_000)}`),
+        4: zipOf([Buffer.from([0x82, 0x6c, 0x8a, 0x76, 0x65, 0x2e, 0x74, 0x78, 0x74]), 'Énoncé.pdf']),
+    };
+    mygesMock([
+        ...Object.entries(files).map(([id, data]) => [`/me/42/files/${id}`, () => new Response(data, { headers: { 'content-type': 'application/octet-stream' } })]),
+        ['/me/42/files', () => json(200, { result: ['Requêtes.sql', 'Notes.csv', 'Long.txt', 'Sources.zip'].map((name, i) => ({ oc_id: i + 1, label: name.split('.')[0], extension: name.split('.')[1], update_date: now - i * 24 * H })) })],
+    ]);
+    const page = browser();
+    await page.settle();
+    await page.signIn('encodage', 'bon');
+    await page.go('documents');
+    await page.folder('Réseaux').click();
+    await page.root.all((e) => e.className === 'pv')[0].click();
+    await page.settle();
+    const viewer = () => page.root.all((e) => e.tag === 'dialog' && e.className === 'viewer')[0];
+    const pre = () => viewer().all((e) => e.tag === 'pre')[0].textContent;
+    const next = async () => { await viewer().fire('keydown', { key: 'ArrowRight' }); await page.settle(); };
+    assert.strictEqual(pre(), '-- Requête d\'un élève');
+    await next();
+    assert.strictEqual(pre(), 'élève;note');
+    await next();
+    assert.match(pre(), /^aé+$/);
+    await next();
+    assert.match(viewer().textContent, /élève\.txt Énoncé\.pdf/);
+});
+
+test('documents : changer de fichier ou fermer annule la lecture en cours', { timeout: 10_000 }, async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock([
+        ['/me/42/files/1', (_, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)))],
+        ['/me/42/files/2', () => new Response('SELECT 2;', { headers: { 'content-type': 'application/octet-stream' } })],
+        ['/me/42/files', () => json(200, { result: [1, 2].map((id) => ({ oc_id: id, label: `Script ${id}`, extension: 'sql', update_date: now - id * H })) })],
+    ]);
+    const page = browser();
+    await page.settle();
+    await page.signIn('annule', 'bon');
+    await page.go('documents');
+    await page.folder('Réseaux').click();
+    await page.root.all((e) => e.className === 'pv')[0].click();
+    await page.settle();
+    const viewer = () => page.root.all((e) => e.tag === 'dialog' && e.className === 'viewer')[0];
+    await viewer().fire('keydown', { key: 'ArrowRight' });
+    assert.deepStrictEqual(page.aborted, ['/api/documents/42/1?name=Script%201.sql']);
+    await viewer().fire('keydown', { key: 'ArrowLeft' }); // retour au premier : sa lecture annulée n'y laisse pas d'erreur
+    await page.settle();
+    assert.match(viewer().textContent, /Chargement…/);
+    assert.deepStrictEqual(page.alerts(), []);
+    await viewer().close();
+    assert.strictEqual(page.aborted.length, 3);
 });
 
 test('clic sur un cours : détail, syllabus, et accès direct aux supports', async (t) => {
@@ -716,6 +838,8 @@ test('annuaire et profil : listes, recherche, e-mail d\'intervenant, export de l
     const search = page.byId('recherche-annuaire');
     await search.fire('input', { target: { value: 'petit' } });
     assert.doesNotMatch(page.text(), /Léa Martin/);
+    await search.fire('input', { target: { value: 'lea' } }); // sans l'accent
+    assert.match(page.text(), /Léa Martin/);
     await search.fire('input', { target: { value: '' } });
 
     await page.root.all((e) => e.className === 'tab' && e.textContent.includes('Intervenants'))[0].click();
@@ -764,7 +888,7 @@ test('agenda au mois : cours par jour, jour choisi ouvert en semaine, mois suiva
     assert.ok(day(), `${dateOnly} est affiché`);
     assert.match(day().attrs['aria-label'], /2 cours/);
     assert.match(day().textContent, /2 cours/);
-    assert.match(day().textContent, /Examen/);
+    assert.match(day().textContent, /Exam\./);
     assert.match(page.text(), /2 cours ce mois-ci/);
     assert.strictEqual(page.root.all((e) => e.tag === 'tbody').at(-1).all((e) => e.tag === 'tr').every((row) => row.kids.length === 7), true);
 
@@ -928,6 +1052,109 @@ test('notes : moyenne provisoire, tri, et détail d\'une matière au clic', asyn
     await page.settle();
     const dialog = page.root.all((e) => e.tag === 'dialog')[0].textContent;
     for (const expected of [/Contrôle continu/, /9,00 \/ 20/, /Retards/, /Martin/, /Voir les supports/]) assert.match(dialog, expected);
+});
+
+test('notes : « Quelle note me faut-il ? », part de l\'examen estimée sur les matières déjà notées', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const { getCurrentYear } = dist('utils/schoolYear.js');
+    const past = Number(getCurrentYear()) - 1;
+    const row = (course, marks) => ({ course: `T1 - ${course}`, trimester_name: 'Semestre 1', ...marks });
+    mygesMock([
+        ['/me/years', () => json(200, { result: [past, past + 1] })],
+        // 60 % d'examen l'an dernier : 10 × 0,4 + 15 × 0,6 = 13 ; notes trop proches ignorées.
+        [`/${past}/grades`, () => json(200, { result: [row('Algo', { ccaverage: 10, exam: 15, average: 13 }), row('Droit', { ccaverage: 12, exam: 12.2, average: 12.2 })] })],
+        ['/grades', () => json(200, { result: [row('Anglais', { ccaverage: 8, grades: [8] }), row('Web', { ccaverage: 11, grades: [11], exam: 14 }), row('Réseaux', {})] })],
+    ]);
+    const page = browser();
+    await page.settle();
+    await page.signIn('objectif', 'bon');
+    await page.go('notes');
+    await page.button('Anglais').click();
+    const dialog = () => page.root.querySelector('dialog');
+    assert.match(dialog().textContent, /hypothèse, à vérifier/); // avant l'estimation : 50 %, dit comme tel
+    assert.match(dialog().textContent, /au moins 12,00 \/ 20/);
+    await page.settle();
+    assert.strictEqual(page.byId('part-examen').value, '60');
+    assert.match(dialog().textContent, /estimée d'après une matière déjà notée/);
+    assert.match(dialog().textContent, /au moins 11,34 \/ 20/); // 11,333… arrondi au-dessus : la note annoncée suffit
+
+    const set = async (id, value) => { page.byId(id).value = value; await page.byId(id).fire('input'); };
+    await set('moyenne-visee', '18');
+    assert.match(dialog().textContent, /Hors d'atteinte : même avec 20 à l'examen, ta moyenne serait de 15,20/);
+    await set('moyenne-visee', '3');
+    assert.match(dialog().textContent, /déjà acquis : même avec 0 à l'examen, ta moyenne serait de 3,20/);
+    await set('moyenne-visee', '');
+    assert.match(dialog().textContent, /Indique une moyenne entre 0 et 20/);
+    await dialog().close();
+
+    // Examen déjà noté, ou aucune note : la question ne se pose pas.
+    for (const name of ['Web', 'Réseaux']) {
+        await page.button(name).click();
+        assert.doesNotMatch(dialog().textContent, /Quelle note me faut-il/, name);
+        await dialog().close();
+    }
+});
+
+test('notes : simulateur de la moyenne générale, au même calcul que le serveur', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const { getCurrentYear } = dist('utils/schoolYear.js');
+    const past = Number(getCurrentYear()) - 1;
+    const row = (course, ects, marks) => ({ course: `T1 - ${course}`, trimester_name: 'Semestre 1', ects, ...marks });
+    mygesMock([
+        ['/me/years', () => json(200, { result: [past, past + 1] })],
+        ['/grades', () => json(200, { result: [
+            row('Algo', '4', { ccaverage: 10, exam: 15, average: 13, grades: [10] }), // part de l'examen : 60 %
+            row('Anglais', '2', { ccaverage: 8, grades: [8] }),
+            row('Droit', '3', {}),
+        ] })],
+    ]);
+    const page = browser();
+    await page.settle();
+    await page.signIn('simulateur', 'bon');
+    await page.go('notes');
+    await page.button('Simuler ma moyenne').click();
+    await page.settle();
+    const text = () => page.root.querySelector('dialog').textContent;
+    const set = async (id, value) => { page.byId(id).value = value; await page.byId(id).fire('input'); };
+
+    // Sans rien saisir : la moyenne du serveur, (13 × 4 + 8 × 2) / 6.
+    assert.match(text(), /11,33 \/ 20 Ta moyenne actuelle/);
+    assert.match(text(), /Anglais Note à l'examen, contrôle continu : 8,00/);
+    assert.match(text(), /Droit Moyenne de la matière/);
+    assert.doesNotMatch(text(), /Algo/, 'définitive : rien à saisir');
+    assert.strictEqual(page.byId('part-examen').value, '60');
+
+    await set('simulation-0', '13'); // Anglais : 8 × 0,4 + 13 × 0,6 = 11
+    assert.match(text(), /12,33 \/ 20 Moyenne simulée, contre 11,33 aujourd'hui, contrôle continu compris \(\+1,00\)/);
+    await set('simulation-1', '5'); // Droit entre dans le calcul : (52 + 22 + 15) / 9
+    assert.match(text(), /9,89 \/ 20.*\(−1,44\)/);
+    await set('part-examen', '100');
+    assert.match(text(), /10,33 \/ 20/); // (52 + 26 + 15) / 9
+    await set('simulation-1', '25');
+    assert.match(text(), /Indique des notes entre 0 et 20/);
+    await page.root.querySelector('dialog').close();
+
+    // Une année passée ne se simule pas.
+    await page.byId('annee').fire('change', { target: { value: String(past) } });
+    await page.settle();
+    assert.ok(!page.button('Simuler ma moyenne'));
+});
+
+test('impression : un bouton sur l\'agenda et les notes, et une mention réservée au papier', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock();
+    const page = browser();
+    let printed = 0;
+    page.window.print = () => { printed++; };
+    await page.settle();
+    await page.signIn('papier', 'bon');
+    for (const [view, label] of [['agenda', 'Imprimer la semaine'], ['notes', 'Imprimer mes notes']]) {
+        await page.go(view);
+        assert.strictEqual(page.byId('contenu').getAttribute('data-view'), view);
+        await page.button(label).click();
+        assert.match(page.root.all((e) => e.className.startsWith('print-only'))[0].textContent, /Inès Morel · Document non officiel/);
+    }
+    assert.strictEqual(printed, 2);
 });
 
 test('notes : une lettre sans note chiffrée n\'est pas présentée comme un résultat', async (t) => {

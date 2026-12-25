@@ -9,42 +9,41 @@ export function buildChangelogEmbed(client: Client): EmbedBuilder {
     // Annonce publique : le lien du panel n'y figure que s'il a été renseigné.
     const panelLink = panelPublicUrl();
     return new EmbedBuilder()
-        .setTitle(`🚀 Mise à jour ${BOT_VERSION} - "Un panel plus clair et plus sobre"`)
-        .setDescription('Le panel change de look : un accueil qui montre tout de suite ce qui compte, une navigation plus claire et une recherche pour aller droit au but.')
+        .setTitle(`🚀 Mise à jour ${BOT_VERSION} - "Prévenu à temps"`)
+        .setDescription('De nouvelles alertes en MP, et de quoi savoir où tu en es avant les examens.')
         .setColor(0x5865f2)
         .setThumbnail(client.user?.displayAvatarURL() || null)
         .addFields(
             {
-                name: '🏠 Un nouvel accueil',
+                name: '🔔 Trois nouvelles alertes en MP',
                 value:
-                    '• Le cours en cours ou le prochain, avec le temps qu\'il reste.\n' +
-                    '• Ta journée en frise, tes échéances et les cinq prochains jours.\n' +
-                    '• Quatre chiffres : ta moyenne, tes absences non justifiées, tes projets en cours et tes cours à venir.\n' +
-                    '• Un onglet resté ouvert se remet à l\'heure quand tu y reviens.',
+                    '• 📚 Un support de cours déposé dans une de tes matières : un MP en fin de journée.\n' +
+                    '• 🎉 Un événement publié par l\'école, puis un rappel avant la fin des inscriptions.\n' +
+                    '• 👥 Pas encore de groupe une semaine avant un rendu : un rappel tant qu\'il reste le temps d\'en trouver un.',
             },
             {
-                name: '🧭 Navigation',
+                name: '📊 Tes notes, avant l\'examen',
                 value:
-                    '• Sur ordinateur, un menu à gauche rangé par thème ; sur téléphone, une barre en bas et un menu « Plus ».\n' +
-                    '• « Aller à… » (Ctrl K ou `/`) trouve une page, un cours, un rendu, une note ou un document en tapant quelques lettres.',
+                    '• « Quelle note me faut-il ? » : clique sur une matière pour voir ce qu\'il te faut à l\'examen.\n' +
+                    '• « Simuler ma moyenne » : imagine tes prochaines notes, ta moyenne générale se recalcule.',
             },
             {
-                name: '🎨 Un style plus sobre',
-                value:
-                    '• Le même style partout : agenda, notes, projets, absences, documents, annuaire, profil et connexion.\n' +
-                    '• Plus compact sur ordinateur, avec de grandes zones à toucher sur téléphone.\n' +
-                    '• Thèmes clair et sombre, contrastes vérifiés.',
+                name: '🖨️ Agenda et notes sur papier',
+                value: '• Un bouton pour imprimer ta semaine, ton mois ou tes notes, sur une page propre.',
             },
             {
-                name: '🌐 Le panel étudiant',
+                name: '✨ Un panel plus lisible',
                 value:
-                    '• Connecté au bot ? Le bouton « Ouvrir le panel » de `/panel` t\'y fait entrer sans mot de passe.\n' +
-                    '• Service non officiel, sans lien avec MyGES ni le Réseau GES.' +
-                    (panelLink ? `\n• Accès : ${panelLink}` : ''),
+                    '• Projets : les échéances proches ne se chevauchent plus.\n' +
+                    '• Documents : sur téléphone, le dossier ouvert et les résultats de recherche s\'affichent en premier.\n' +
+                    '• Les recherches ignorent les accents, et les fichiers texte venus de Windows s\'affichent correctement.',
             },
             {
                 name: '✅ Aucune action requise',
-                value: '• Tes alertes, ton abonnement calendrier et ta connexion restent tels quels.',
+                value:
+                    '• Les nouvelles alertes sont déjà actives. Pour en couper une : `/alertes`.\n' +
+                    '• Service non officiel, sans lien avec MyGES ni le Réseau GES.' +
+                    (panelLink ? `\n• Accès : ${panelLink}` : ''),
             }
         )
         .setFooter({ text: "Merci d'utiliser MyGes Bot ! 🎓" })

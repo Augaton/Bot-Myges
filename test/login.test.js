@@ -98,7 +98,7 @@ test('un tiers qui épuise les essais sur un identifiant ne bloque pas son titul
     assert.match(await submit('titulaire', 'E.Cinq'), /Connexion réussie/);
 });
 
-// À laisser en dernier : le compteur est global à ce fichier de test.
+// À laisser vers la fin : le compteur est global à ce fichier de test.
 test('pulvérisation : plafond global d\'échecs, tous comptes et identifiants confondus', async () => {
     const calls = mockFetch(Array.from({ length: 30 }, () => json(401, {})));
     const replies = [];
@@ -107,6 +107,14 @@ test('pulvérisation : plafond global d\'échecs, tous comptes et identifiants c
     assert.ok(calls.length <= 30);
 });
 
+test('pulvérisation simultanée : le plafond global tient avant même le premier refus', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 20 * 60_000 }); // compteurs retombés
+    const calls = mockFetch(Array.from({ length: 40 }, () => json(401, {})));
+    await Promise.all(Array.from({ length: 40 }, (_, i) => submit(`rafale${i}`, `victime${i}`)));
+    assert.strictEqual(calls.length, 30);
+});
 
 test('connexion : les projets ne sont relus que pour un compte de référence pas encore amorcé', async (t) => {
     // Une heure plus tard : le plafond global d'échecs rempli plus haut est retombé.

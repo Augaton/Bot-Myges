@@ -3,14 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { tempDir } = require('./tmp');
 
 const stub = (name, body) => `const fs=require('node:fs');const mark=(l)=>fs.appendFileSync(${JSON.stringify(name)},l+'\\n');${body}process.on('SIGTERM',()=>{mark('stop');process.exit(0)});setInterval(()=>{},1000);`;
 
 function sandbox({ env = '', bot = "mark('start');", panel = "mark('start '+(process.env.DISCORD_TOKEN??'sans-secret'));" } = {}) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'superviseur-'));
+    const dir = tempDir('superviseur-');
     fs.copyFileSync(path.join(__dirname, '..', 'index.js'), path.join(dir, 'index.js'));
     fs.mkdirSync(path.join(dir, 'dist', 'panel'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'dist', 'index.js'), stub(path.join(dir, 'bot.txt'), bot));

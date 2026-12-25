@@ -28,15 +28,18 @@ Avec `/config`, un administrateur publie dans le salon de son choix un message �
 
 Un site web, séparé du bot, pour consulter son agenda, ses notes, ses absences, ses projets, les actualités et ses documents. L'étudiant se connecte avec son identifiant MyGES : le mot de passe sert une seule fois à obtenir un jeton, il n'est jamais enregistré. La case « Rester connecté » garde ce jeton, chiffré, jusqu'à son expiration (7 jours environ). Depuis Mon profil, on peut déconnecter ses autres appareils. Un étudiant déjà connecté au bot n'a même pas à se connecter : le bouton « Ouvrir le panel » de `/panel` l'y fait entrer directement, avec un lien personnel qui sert une fois, dans les 10 minutes. Ce service n'a aucun lien officiel avec MyGES ni le Réseau GES.
 
-L'accueil montre le cours en cours ou le prochain, la journée en frise, les échéances, les cinq prochains jours et quatre chiffres du semestre. Un menu rangé par thème (une barre en bas et un menu « Plus » sur téléphone) mène aux pages, et « Aller à… » (Ctrl K ou `/`) cherche parmi les pages, les cours, les rendus, les notes et les documents. L'interface est sobre et dense à la souris, avec des zones à toucher de 44 px sur téléphone, en thème clair ou sombre. L'agenda colore chaque cours selon son campus, avec l'adresse et l'itinéraire, en grille sur ordinateur comme sur téléphone. Les documents s'ouvrent en aperçu avant d'être téléchargés : PDF, images, texte et code, contenu des archives ZIP. Notes, absences et documents se consultent aussi pour les années passées. On y trouve aussi les étudiants de toutes ses promotions et ses intervenants avec leurs photos, relayées sans être enregistrées, les événements de l'école, l'agenda au mois et un export en `.ics`. Il s'installe sur un téléphone comme une application, sans rien garder hors ligne. Seuls les comptes étudiants peuvent y entrer. Il démarre avec le bot quand `PANEL_PORT` est renseigné, ou seul avec `npm run panel`, et demande un certificat HTTPS, possible sur une simple adresse IP : voir [DEPLOY.md](DEPLOY.md).
+L'accueil montre le cours en cours ou le prochain, la journée en frise, les échéances, les cinq prochains jours et quatre chiffres du semestre. Un menu rangé par thème (une barre en bas et un menu « Plus » sur téléphone) mène aux pages, et « Aller à… » (Ctrl K ou `/`) cherche parmi les pages, les cours, les rendus, les notes et les documents. L'interface est sobre et dense à la souris, avec des zones à toucher de 44 px sur téléphone, en thème clair ou sombre. L'agenda colore chaque cours selon son campus, avec l'adresse et l'itinéraire, en grille sur ordinateur comme sur téléphone. Les documents s'ouvrent en aperçu avant d'être téléchargés : PDF, images, texte et code, contenu des archives ZIP. Notes, absences et documents se consultent aussi pour les années passées. Un simulateur donne la moyenne générale qu'on aurait avec des notes imaginées. On y trouve aussi les étudiants de toutes ses promotions et ses intervenants avec leurs photos, relayées sans être enregistrées, les événements de l'école, l'agenda au mois et un export en `.ics`. Il s'installe sur un téléphone comme une application, sans rien garder hors ligne. Seuls les comptes étudiants peuvent y entrer. Il démarre avec le bot quand `PANEL_PORT` est renseigné, ou seul avec `npm run panel`, et demande un certificat HTTPS, possible sur une simple adresse IP : voir [DEPLOY.md](DEPLOY.md).
 
 ## Alertes en message privé
 
 Le bot passe toutes les 15 minutes, avec au plus une lecture de MyGES par heure et par personne, et une par jour pour qui a fermé ses MP. Une alerte qu'une panne de Discord empêche de remettre repart au passage suivant. Chacun règle ses alertes avec `/alertes` :
 
 - les nouvelles notes ;
-- les rappels de projets, 24 h puis 2 h avant l'échéance ;
+- les nouvelles absences ;
+- les rappels de projets, 24 h puis 2 h avant l'échéance, et une semaine avant pour qui n'a pas encore choisi son groupe ;
 - les changements d'agenda de la semaine à venir : cours annulé, déplacé, ajouté ou changement de salle ;
+- les nouveaux supports de cours, vérifiés une fois par jour après 18 h ;
+- les événements publiés par l'école, avec un rappel avant la fin des inscriptions, vérifiés eux aussi après 18 h ;
 - le programme du matin vers 7 h, désactivé par défaut.
 
 ## Sécurité
@@ -48,7 +51,7 @@ Pour accéder à MyGES, le bot garde les identifiants de chaque utilisateur sur 
 Il faut Node.js 22.18 ou plus.
 
 ```bash
-npm ci
+npm ci --ignore-scripts
 ```
 
 Crée un fichier `.env` à la racine du projet :
