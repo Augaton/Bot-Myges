@@ -1,13 +1,13 @@
 import { Client } from 'discord.js';
 import { BOT_VERSION } from '../config';
 import { getGuildConfig, loadData, saveData } from '../core/store';
-import { buildChangelogEmbed } from '../utils/changelog';
+import { ANNOUNCED_PATCH, buildChangelogEmbed } from '../utils/changelog';
 import { log, logError } from '../utils/logger';
 
-/** Même version mineure (v4.5.0 → v4.5.1) : un correctif, rien de nouveau à annoncer. */
-export function isPatchOnly(previous: string | undefined, next: string): boolean {
+/** Même version mineure (v4.5.0 → v4.5.1) : un correctif, rien de nouveau à annoncer, sauf exception. */
+export function isSilentPatch(previous: string | undefined, next: string): boolean {
     const minor = (version: string) => version.replace(/^v/, '').split('.').slice(0, 2).join('.');
-    return !!previous && minor(previous) === minor(next);
+    return !!previous && next !== ANNOUNCED_PATCH && minor(previous) === minor(next);
 }
 
 // --- ANNONCE DE MISE À JOUR ---
@@ -28,7 +28,7 @@ export async function announceUpdateIfNeeded(client: Client) {
         }
 
         // Version corrective : l'annonce de la version mineure, déjà faite, suffit.
-        if (isPatchOnly(cfg.lastAnnouncedVersion, BOT_VERSION)) {
+        if (isSilentPatch(cfg.lastAnnouncedVersion, BOT_VERSION)) {
             log('MAJ', `Serveur ${guildId} : ${BOT_VERSION} est un correctif de ${cfg.lastAnnouncedVersion}, pas d'annonce.`);
             cfg.lastAnnouncedVersion = BOT_VERSION;
             saveData(data);

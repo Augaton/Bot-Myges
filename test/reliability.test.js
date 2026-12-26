@@ -609,11 +609,14 @@ test('liste des années : gardée 3 heures, elle ne change qu\'à la rentrée', 
 test('annonce de mise à jour : une version corrective n\'est pas annoncée, une nouvelle version mineure l\'est', async (t) => {
     quiet(t);
     clearAccounts();
-    const { announceUpdateIfNeeded, isPatchOnly } = dist('tasks/announceUpdate.js');
+    const { announceUpdateIfNeeded, isSilentPatch } = dist('tasks/announceUpdate.js');
+    const { ANNOUNCED_PATCH } = dist('utils/changelog.js');
     const { BOT_VERSION } = dist('config.js');
-    assert.strictEqual(isPatchOnly('v4.5.0', 'v4.5.1'), true);
-    assert.strictEqual(isPatchOnly('v4.4.0', 'v4.5.1'), false);
-    assert.strictEqual(isPatchOnly(undefined, 'v4.5.1'), false);
+    assert.strictEqual(isSilentPatch('v4.5.0', 'v4.5.1'), true);
+    assert.strictEqual(isSilentPatch('v4.4.0', 'v4.5.1'), false);
+    assert.strictEqual(isSilentPatch(undefined, 'v4.5.1'), false);
+    assert.strictEqual(isSilentPatch('v4.10.0', ANNOUNCED_PATCH), false, 'la seule corrective à annoncer');
+    assert.strictEqual(isSilentPatch(ANNOUNCED_PATCH, 'v4.10.2'), true, 'la suivante redevient silencieuse');
 
     const [major, minor] = BOT_VERSION.replace(/^v/, '').split('.');
     const data = store.loadData();
@@ -625,9 +628,11 @@ test('annonce de mise à jour : une version corrective n\'est pas annoncée, une
     const posted = [];
     const client = { user: null, channels: { fetch: async (id) => ({ isSendable: () => true, send: async () => posted.push(id) }) } };
     await announceUpdateIfNeeded(client);
-    assert.deepStrictEqual(posted, ['salon-b']);
+    assert.deepStrictEqual(posted, BOT_VERSION === ANNOUNCED_PATCH ? ['salon-a', 'salon-b'] : ['salon-b']);
+    await announceUpdateIfNeeded(client);
+    assert.strictEqual(new Set(posted).size, posted.length, 'jamais deux fois la même annonce');
     const after = store.loadData().guilds;
-    assert.strictEqual(after.correctif.lastAnnouncedVersion, BOT_VERSION, 'mémorisée sans annonce');
+    assert.strictEqual(after.correctif.lastAnnouncedVersion, BOT_VERSION, 'mémorisée, annoncée ou non');
     assert.strictEqual(after.nouvelle.lastAnnouncedVersion, BOT_VERSION);
 });
 
