@@ -96,6 +96,28 @@ function proxyMessage(status) {
   return status >= 502 ? 'Le panel redémarre. Réessaie dans un instant.' : 'Une erreur est survenue.';
 }
 
+// Inactivité au bout de laquelle le serveur ferme une session (IDLE_MS de panel/sessions.ts).
+const IDLE_MS = 30 * 60_000;
+// Avant cet instant, inutile de demander au serveur si la session vit encore.
+let aliveUntil = 0;
+
+/**
+ * Une session s'éteint côté serveur sans que l'écran le sache : sur un ordinateur partagé, un
+ * onglet oublié montrerait encore les notes. Passé le délai, on demande au serveur ; s'il dit
+ * non, api() ramène à la connexion. « Rester connecté » et un autre onglet actif, eux, la
+ * gardent ouverte. Un document en cours de lecture n'est jamais refermé.
+ */
+async function checkSession() {
+  if (!main?.isConnected || Date.now() < aliveUntil || root.querySelector('dialog.viewer')) return;
+  try {
+    const { left } = await api('/api/session');
+    aliveUntil = Date.now() + left;
+  } catch {
+    // Panne ou réseau coupé : rien ne dit que la session est morte. Nouvel essai dans une minute.
+  }
+}
+setInterval(checkSession, 60_000);
+
 async function api(path, options) {
   let res;
   try {
@@ -103,6 +125,8 @@ async function api(path, options) {
   } catch {
     throw new ApiError(0, 'Connexion au panel impossible. Vérifie ton réseau.');
   }
+  // Le serveur prolonge la session à chaque demande, sauf /api/session : checkSession corrige alors.
+  if (res.ok) aliveUntil = Math.max(aliveUntil, Date.now() + IDLE_MS);
   if (res.ok && !res.headers.get('content-type')?.includes('json')) return res;
   const body = await res.json().catch(() => null);
   if (res.status === 401 && path !== '/api/login') {
@@ -203,7 +227,8 @@ function loginWeek() {
 
 // Ce que la fenêtre « Ce qu'on retient, ou pas » promet aux étudiants. À tenir à jour avec
 // panel/sessions.ts (durées, contenu d'une session), core/mygesData.ts (cache), index.js
-// (journaux), deploy/nginx/panel.conf et commands/logout.ts. [donnée, combien de temps, détail]
+// (journaux), deploy/nginx/panel.conf, core/backups.ts, tasks/agendaFeeds.ts, utils/panelTicket.ts
+// et commands/logout.ts. [donnée, combien de temps, détail]
 const NEVER_KEPT = [
   ['Ton mot de passe', '', 'Il part une seule fois vers MyGES pour vérifier ton compte, puis il est oublié.'],
   ['Tes documents et les photos', '', 'Ils ne font que passer : rien n\'est écrit sur le serveur.'],
@@ -212,13 +237,17 @@ const NEVER_KEPT = [
 const KEPT_A_WHILE = [
   ['Tes essais de connexion', '15 min', 'Ton identifiant et ton réseau, en mémoire, pour bloquer les essais en rafale.'],
   ['Tes notes, absences et cours', '1 h au plus', 'Lus sur MyGES et gardés en mémoire, pour ne pas les redemander à chaque page.'],
-  ['Ta session', '30 min d\'inactivité', 'Ton nom, ton identifiant, ton numéro MyGES et un jeton d\'accès, en mémoire. 12 h au plus.'],
+  ['Ta session', '30 min d\'inactivité', 'Ton nom, ton identifiant, ton numéro MyGES et un jeton d\'accès, en mémoire. 12 h au plus. L\'écran revient ensuite à la connexion.'],
   ['« Rester connecté »', '7 jours environ', 'Si tu coches la case, ta session est aussi écrite sur le serveur, chiffrée. La clé est dans ton cookie : sans lui, le fichier est illisible.'],
   ['Le journal du panel', '14 jours', 'Connexion réussie ou refusée, sans nom ni identifiant.'],
   ['Ton adresse IP', 'En cas d\'erreur', 'Le serveur web ne note pas tes visites. Si une demande échoue, il écrit ton adresse et la page demandée dans son journal d\'erreurs.'],
 ];
 const KEPT_BY_BOT = [
-  ['Ton identifiant et ton mot de passe', 'Jusqu\'à /logout', 'Le bot, lui, les garde si tu as fait /login : il lit MyGES à ta place. Ils sont chiffrés, mais l\'hébergeur a la clé. Il retient aussi ce que ses alertes t\'ont déjà signalé.'],
+  ['Ton identifiant et ton mot de passe', 'Jusqu\'à /logout', 'Le bot, lui, les garde si tu as fait /login : il lit MyGES à ta place. Ils sont chiffrés, mais l\'hébergeur a la clé. Il retient aussi tes réglages d\'alertes et ce qu\'elles t\'ont déjà signalé.'],
+  ['Un mot de passe remplacé', '3 jours environ', 'Le bot garde ses trois dernières copies de secours, une par jour. L\'ancien mot de passe y reste, chiffré, jusqu\'à leur effacement.'],
+  ['Ton abonnement calendrier', 'Jusqu\'à sa suppression', 'Si tu en as créé un : tes cours des 12 prochaines semaines et tes rendus, chiffrés. « Supprimer l\'abonnement », sous /panel, les efface.'],
+  ['Le lien « Ouvrir le panel »', 'Valable 10 min', 'Ton identifiant et un jeton d\'accès, chiffrés. Ils sont effacés dès que le lien sert, sinon à la création d\'un prochain lien.'],
+  ['Le journal du bot', '14 jours', 'Ton pseudo et ton identifiant Discord, les commandes que tu lances et les alertes envoyées. Ni ton mot de passe, ni tes notes.'],
 ];
 
 function showRetention() {
@@ -232,12 +261,13 @@ function showRetention() {
     group('Retenu un moment', KEPT_A_WHILE),
     group('Et le bot Discord ?', KEPT_BY_BOT),
     h('section', { class: 'stack kept-group' }, h('h3', {}, 'Tout effacer'),
-      h('p', { class: 'muted small' }, '« Déconnexion » efface ta session du serveur tout de suite. « Mon profil » ferme aussi celles de tes autres appareils : une empreinte de ton compte est alors gardée 30 jours. Sur Discord, /logout supprime ce que le bot a retenu.')));
+      h('p', { class: 'muted small' }, '« Déconnexion » efface ta session du serveur tout de suite. « Mon profil » ferme aussi celles de tes autres appareils : une empreinte de ton compte est alors gardée 30 jours. Sur Discord, /logout supprime tout ce que le bot a retenu, sauf son journal, qui s\'efface au bout de 14 jours.')));
 }
 
 /** `failed` : le message dit une panne ou un refus, pas une simple information. */
 function showLogin(message = '', failed = false) {
   document.title = 'Connexion | Panel étudiant';
+  aliveUntil = 0;
   clearCache();
   setSchoolYear('');
   // Deux places pour un message : sous le champ si c'est la saisie, au-dessus du formulaire
@@ -265,6 +295,7 @@ function showLogin(message = '', failed = false) {
   showPassword(false);
   const remember = h('input', { id: 'remember', name: 'remember', type: 'checkbox' });
   const submit = h('button', { type: 'submit', class: 'primary' }, 'Se connecter');
+  let refusals = 0;
 
   const form = h('form', {
     onsubmit: async (event) => {
@@ -285,7 +316,10 @@ function showLogin(message = '', failed = false) {
         submit.disabled = false;
         submit.textContent = 'Se connecter';
         if (e.status === 401 || e.status === 400) {
-          error.replaceChildren(icon('alert'), h('span', {}, e.message));
+          // 400 : la saisie n'a pas la forme attendue, MyGES n'a rien refusé.
+          if (e.status === 401) refusals++;
+          const advice = refusals > 1 ? ' Vérifie-les sur le site de MyGES avant de réessayer : trop d\'échecs peuvent bloquer ton compte.' : ' Ce sont ceux de MyGES, pas de Discord.';
+          error.replaceChildren(icon('alert'), h('span', {}, e.message + (e.status === 401 ? advice : '')));
           password.setAttribute('aria-invalid', 'true');
           password.setAttribute('aria-describedby', 'password-error');
           password.value = '';
@@ -356,8 +390,11 @@ let currentView = '';
 let currentPage = '';
 // Position de défilement de chaque page : deux projets n'ont pas la même.
 const scrolls = {};
-// Quand l'accueil a été dessiné pour la dernière fois : il affiche des durées (« dans 1 h 15 »).
-let homeShownAt = 0;
+// Quand l'écran a été dessiné pour la dernière fois, et l'âge auquel il est redessiné au retour sur
+// l'onglet. L'accueil affiche des durées (« dans 1 h 15 ») ; ailleurs, plus tôt ferait perdre pour
+// rien une recherche en cours.
+let shownAt = 0;
+const STALE_MS = 10 * 60_000;
 let more = null;
 
 const MAC = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? '');
@@ -437,7 +474,8 @@ const peopleList = (members) => h('ul', { class: 'people' }, members.map((person
 
 const skeleton = () => h('div', { class: 'skeleton', 'aria-label': 'Chargement' }, h('div'), h('div'), h('div'));
 
-async function render() {
+/** Dessine l'écran de l'adresse. `quiet` : le rafraîchir sur place, en gardant l'ancien si la lecture échoue. */
+async function render({ quiet = false } = {}) {
   const [route, param, tab] = location.hash.slice(1).split('/');
   const id = VIEWS[route] ? route : 'accueil';
   const active = VIEWS[id].parent ?? id;
@@ -463,19 +501,20 @@ async function render() {
   document.title = `${VIEWS[id].label} | Panel étudiant`;
   // L'écran précédent reste affiché un instant : une réponse rapide ne clignote pas.
   const waiting = setTimeout(() => {
-    if (current === renderId) main.replaceChildren(title, skeleton());
+    if (current === renderId && !quiet) main.replaceChildren(title, skeleton());
   }, SKELETON_DELAY_MS);
   try {
     const content = await VIEWS[id].render(title, param, tab);
     if (current !== renderId) return; // l'étudiant a changé de page entre-temps
     clearTimeout(waiting);
+    shownAt = Date.now();
     main.replaceChildren(title, ...[content].flat().filter(Boolean));
     const saved = scrolls[currentPage];
     window.scrollTo(0, saved ?? 0);
     title.focus({ preventScroll: true });
   } catch (e) {
     clearTimeout(waiting);
-    if (current !== renderId || e.status === 401) return;
+    if (current !== renderId || e.status === 401 || quiet) return;
     main.replaceChildren(title, h('div', { class: 'error', role: 'alert' },
       h('p', {}, e.message),
       h('button', { type: 'button', onclick: render }, 'Réessayer')));
@@ -896,7 +935,6 @@ async function homeView(title) {
   const data = await load('/api/home');
   title.textContent = `Bonjour ${userName.split(' ')[0]}`;
   const now = Date.now();
-  homeShownAt = now;
   const todayKey = isoFormat.format(now);
   const courses = data.courses?.filter((c) => c.end > now) ?? null;
   const todays = data.courses?.filter((c) => isoFormat.format(c.start) === todayKey) ?? [];
@@ -2571,10 +2609,11 @@ window.addEventListener('beforeinstallprompt', (e) => {
   installPrompt = e;
 });
 
-// Un onglet laissé sur l'accueil garde l'heure de son dernier dessin (« dans 1 h 15 », « en cours ») :
-// au retour, on le redessine s'il date de plus d'une minute, comme le cache.
+// Un onglet laissé ouvert garde l'heure et les données de son dernier dessin : au retour, on le
+// redessine s'il est trop vieux. Si la session s'est éteinte entre-temps, cette lecture le dira.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && main?.isConnected && currentView === 'accueil' && !root.querySelector('dialog') && Date.now() - homeShownAt > CACHE_MS) render();
+  if (document.visibilityState !== 'visible' || !main?.isConnected || root.querySelector('dialog')) return;
+  if (Date.now() - shownAt > (currentView === 'accueil' ? CACHE_MS : STALE_MS)) render({ quiet: true });
 });
 
 window.addEventListener('keydown', (e) => {

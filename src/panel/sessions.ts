@@ -138,7 +138,8 @@ export class Sessions {
         return { cookie, session };
     }
 
-    get(cookie: string | undefined): Session | null {
+    /** Session de ce cookie. `touch` à faux : regarder si elle vit encore, sans la prolonger. */
+    get(cookie: string | undefined, touch = true): Session | null {
         if (!cookie) return null;
         const id = digest(cookie);
         const session = this.map.get(id) ?? this.restore(cookie, id);
@@ -148,7 +149,7 @@ export class Sessions {
             this.remove(id);
             return null;
         }
-        if (!session.remember) session.idleUntil = now + IDLE_MS;
+        if (touch && !session.remember) session.idleUntil = now + IDLE_MS;
         return session;
     }
 

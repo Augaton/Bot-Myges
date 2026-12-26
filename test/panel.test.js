@@ -155,7 +155,10 @@ test('connexion : cookie protégé, ni mot de passe ni token renvoyés', async (
     assert.match(set, /^__Host-panel=/);
     for (const flag of ['HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/']) assert.ok(set.includes(flag), flag);
     const session = await call('GET', '/api/session', { cookie: cookieOf(res) });
-    assert.deepStrictEqual(session.json, { name: 'Ada Lovelace' });
+    const { name, left, ...rest } = session.json;
+    assert.strictEqual(name, 'Ada Lovelace');
+    assert.ok(left > 29 * 60_000 && left <= 30 * 60_000, `30 min d'inactivité : ${left}`);
+    assert.deepStrictEqual(rest, {}, 'ni jeton, ni identifiant');
 });
 
 test('seul un compte étudiant entre : un intervenant au bon mot de passe est refusé', async (t) => {

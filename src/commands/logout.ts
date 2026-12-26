@@ -70,7 +70,7 @@ const command: Command = {
         // 3. Message de confirmation rassurant
         const embed = new EmbedBuilder()
             .setTitle('👋 Déconnexion réussie')
-            .setDescription('Tes identifiants ont été **supprimés** de ma base de données.\nJe ne pourrai plus accéder à ton compte MyGes.\nSi le panel est ouvert, sa session dure jusqu\'à ce que tu t\'y déconnectes ou fermes ton navigateur.')
+            .setDescription('Tes identifiants ont été **supprimés** de ma base de données.\nJe ne pourrai plus accéder à ton compte MyGes.\n\nLe **panel** a sa propre session. Pour la fermer tout de suite, utilise son bouton « Déconnexion ». Sinon, elle s\'arrête après 30 min d\'inactivité, ou après 7 jours environ si tu as coché « Rester connecté ».\n\nMon journal garde ton pseudo et ton identifiant Discord 14 jours.')
             .setColor(0xe74c3c)
             .setThumbnail(interaction.user.displayAvatarURL())
             .setFooter({ text: 'À bientôt ! Utilise /login pour revenir.' })

@@ -102,3 +102,10 @@ test('style : les étiquettes de la frise des rendus restent dans le flux', () =
     assert.ok(labels.length > 0);
     for (const [rule, body] of labels) assert.doesNotMatch(body, /position:\s*absolute/, rule);
 });
+
+test('style : la barre du navigateur prend la couleur du bandeau de connexion, dans les deux thèmes', () => {
+    const html = fs.readFileSync(path.join(dir, 'index.html'), 'utf-8');
+    const metas = [...html.matchAll(/<meta name="theme-color"([^>]*) content="(#[0-9a-f]{6})">/g)].map((m) => [m[1].trim(), m[2]]);
+    // Le premier qui convient l'emporte : le sombre d'abord, puis celui sans condition.
+    assert.deepStrictEqual(metas, [['media="(prefers-color-scheme: dark)"', themes.sombre.ground], ['', themes.clair.ground]]);
+});

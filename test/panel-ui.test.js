@@ -15,7 +15,7 @@ const source = fs.readFileSync(path.join(__dirname, '..', 'assets', 'panel', 'ap
 
 class El {
     constructor(tag) {
-        Object.assign(this, { tag, attrs: {}, kids: [], parent: null, listeners: {}, className: '', value: '', disabled: false, hidden: false, isConnected: true, style: { vars: {}, setProperty(k, v) { this.vars[k] = v; } } });
+        Object.assign(this, { tag, attrs: {}, kids: [], parent: null, listeners: {}, className: '', value: '', disabled: false, hidden: false, style: { vars: {}, setProperty(k, v) { this.vars[k] = v; } } });
     }
     setAttribute(k, v) {
         this.attrs[k] = String(v);
@@ -46,12 +46,17 @@ class El {
         return found;
     }
     get parentNode() { return this.parent; }
+    /** Encore dans la page ? Un élément remplacé garde son `parent`, mais n'est plus parmi ses enfants. */
+    get isConnected() { return this.isRoot || (!!this.parent?.kids.includes(this) && this.parent.isConnected); }
     contains(other) {
         for (let node = other; node; node = node.parent) if (node === this) return true;
         return false;
     }
-    // Deux formes suffisent : [role="alert"] et un nom de balise.
-    querySelector(selector) { return this.all((e) => (selector === '[role="alert"]' ? e.attrs.role === 'alert' : e.tag === selector))[0] ?? null; }
+    // Deux formes suffisent : [role="alert"], et une balise suivie ou non d'une classe.
+    querySelector(selector) {
+        const [tag, className] = selector.split('.');
+        return this.all((e) => (selector === '[role="alert"]' ? e.attrs.role === 'alert' : e.tag === tag && (!className || e.className.split(' ').includes(className))))[0] ?? null;
+    }
 }
 
 let port;
@@ -73,10 +78,12 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
     const blobs = [];
     const requests = [];
     const aborted = [];
+    const intervals = [];
+    let pending = 0;
     let failure = null;
     const send = (url, { method = 'GET', headers = {}, body, signal } = {}) => new Promise((resolve, reject) => {
         requests.push(url);
-        if (failure) {
+        if (failure && (failure.url ?? url) === url) {
             const { status, html } = failure;
             failure = null;
             resolve(new Response(html, { status, headers: { 'content-type': 'text/html' } }));
@@ -102,7 +109,7 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
         req.end(body);
     });
 
-    const root = new El('div');
+    const root = Object.assign(new El('div'), { isRoot: true });
     const copied = [];
     const windowListeners = {};
     const documentListeners = {};
@@ -114,11 +121,15 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
         window: fakeWindow,
         location,
         history: { replaceState() { location.hash = ''; } },
-        fetch: send,
+        fetch: (...args) => {
+            pending++;
+            return send(...args).finally(() => { pending--; });
+        },
         ...(storage ? { sessionStorage: storage } : {}),
         URL: { createObjectURL: (blob) => { blobs.push(blob); return 'blob:x'; }, revokeObjectURL() {} },
         setTimeout: () => 0,
         clearTimeout() {},
+        setInterval: (fn) => intervals.push(fn),
         encodeURIComponent,
         navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } },
         Blob,
@@ -128,8 +139,14 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
     if (clock) vm.runInContext(`Date.now = () => ${clock}`, context); // l'heure vue par le panel
     vm.runInContext(source, context);
 
+    // Attend la fin des demandes, puis 60 ms de calme : un délai fixe seul échouait sur une machine
+    // chargée. Une réponse que le test retient exprès ne fait pas attendre plus de deux secondes.
     const settle = async () => {
-        for (let i = 0; i < 12; i++) await new Promise((resolve) => setTimeout(resolve, 5));
+        const limit = performance.now() + 2_000;
+        for (let calm = 0; calm < 12; calm++) {
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            if (pending && performance.now() < limit) calm = 0;
+        }
     };
     return {
         root,
@@ -142,7 +159,13 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
         windowListeners,
         documentListeners,
         setClock: (time) => vm.runInContext(`Date.now = () => ${time}`, context),
-        failNext: (status, html) => { failure = { status, html }; },
+        /** Une minute passe : les tâches périodiques de la page se lancent. */
+        async tick() {
+            for (const fn of intervals) fn();
+            await settle();
+        },
+        /** La prochaine demande échoue, ou la prochaine à `url`. */
+        failNext: (status, html, url) => { failure = { status, html, url }; },
         lastCookie: () => rawCookie,
         cookieValue: () => cookie,
         settle,
@@ -969,7 +992,7 @@ test('connexion : première visite sans message, refus sous le champ, panne au-d
     const banner = () => page.root.all((e) => e.className === 'login-banner')[0].textContent;
     const fieldError = () => page.byId('password-error').textContent;
     await page.signIn('i.morel', 'mauvais');
-    assert.match(fieldError(), /incorrect/);
+    assert.match(fieldError(), /incorrect\. Ce sont ceux de MyGES, pas de Discord/);
     assert.strictEqual(banner(), '');
     assert.strictEqual(page.byId('password').getAttribute('aria-invalid'), 'true');
 
@@ -983,6 +1006,11 @@ test('connexion : première visite sans message, refus sous le champ, panne au-d
     page.failNext(429, '<html></html>'); // nginx freine, sans passer par le panel
     await page.signIn('i.morel', 'bon');
     assert.match(banner(), /Trop de tentatives/);
+
+    await page.signIn('i.morel', ''); // refusé par le panel, sans interroger MyGES : ne compte pas
+    assert.doesNotMatch(fieldError(), /Discord|bloquer/);
+    await page.signIn('i.morel', 'mauvais');
+    assert.match(fieldError(), /incorrect\. Vérifie-les .* peuvent bloquer ton compte/, 'deuxième refus : insister a un risque');
 });
 
 test('connexion : Verr. Maj est signalé sous le mot de passe', async () => {
@@ -1040,6 +1068,12 @@ test('connexion : « Ce qu\'on retient, ou pas » dit les durées que le code ap
         [/15 min/, read('src', 'panel', 'app.ts'), /WINDOW_MS = 15 \* 60_000;/],
         [/1 h au plus/, read('src', 'core', 'mygesData.ts'), /archive: 60 \* 60_000,/],
         [/14 jours/, read('index.js'), /LOG_DAYS = 14;/],
+        [/Ton pseudo et ton identifiant Discord, les commandes que tu lances/, read('src', 'index.ts'), /const who = `\$\{interaction\.user\.tag\} \(\$\{interaction\.user\.id\}\)`;/],
+        [/sauf son journal, qui s'efface au bout de 14 jours/, read('src', 'commands', 'logout.ts'), /Mon journal garde ton pseudo et ton identifiant Discord 14 jours/],
+        [/3 jours environ/, read('src', 'core', 'backups.ts'), /KEPT_COPIES = 3;/],
+        [/12 prochaines semaines/, read('src', 'utils', 'ics.ts'), /ICS_WEEKS = 12;/],
+        [/Valable 10 min/, read('src', 'utils', 'panelTicket.ts'), /TICKET_TTL_MS = 10 \* 60_000;/],
+        [/L'écran revient ensuite à la connexion/, source, /^const IDLE_MS = 30 \* 60_000;$/m],
         [/ne note pas tes visites/, read('deploy', 'nginx', 'panel.conf'), /^ {4}access_log off;$/m],
     ];
     for (const [text, code, applied] of promises) {
@@ -1732,6 +1766,146 @@ test('accueil : un onglet laissé ouvert se remet à l\'heure à son retour', as
     page.context.document.visibilityState = 'hidden';
     await page.documentListeners.visibilitychange();
     assert.doesNotMatch(page.text(), /Reste 1 h 30 min/, 'onglet masqué : rien à redessiner');
+});
+
+const MINUTE = 60_000;
+
+/** Avance l'heure du serveur et celle de la page : `at` minutes après la connexion. */
+function sharedClock(t) {
+    const real = Date.now;
+    let offset = 0;
+    t.mock.method(Date, 'now', () => real() + offset);
+    return (at, ...pages) => {
+        offset = at * MINUTE;
+        for (const page of pages) page.setClock(real() + offset);
+    };
+}
+
+const expiringIn = (seconds) => ['oauth', () => redirect(`x:/#access_token=t&token_type=bearer&expires_in=${seconds}`)];
+const sessionChecks = (page) => page.requests.filter((url) => url === '/api/session').length;
+
+test('onglet oublié : les notes ne restent pas à l\'écran quand la session s\'est éteinte', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock([expiringIn(604_800)]);
+    const setTime = sharedClock(t);
+    const page = browser();
+    await page.settle();
+    await page.signIn('oublie', 'bon');
+    await page.go('notes');
+    const asked = sessionChecks(page);
+
+    setTime(29, page);
+    await page.tick();
+    assert.strictEqual(sessionChecks(page), asked, 'rien à demander avant 30 min');
+    assert.match(page.text(), /13,25/);
+
+    setTime(31, page);
+    page.failNext(502, '<html>');
+    await page.tick();
+    assert.match(page.text(), /13,25/, 'une panne ne dit pas que la session est morte');
+
+    await page.tick();
+    assert.doesNotMatch(page.text(), /13,25/);
+    assert.match(page.text(), /Se connecter/);
+    assert.match(page.alerts().join(), /session a expiré/);
+
+    const after = page.requests.length;
+    await page.tick();
+    assert.strictEqual(page.requests.length, after, 'à la connexion, plus rien à surveiller');
+});
+
+test('onglet oublié : un autre onglet actif garde la session, et la vérifier ne la prolonge pas', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock([expiringIn(604_800)]);
+    const setTime = sharedClock(t);
+    const forgotten = browser();
+    await forgotten.settle();
+    await forgotten.signIn('deux.onglets', 'bon');
+    await forgotten.go('notes');
+
+    const active = browser({ cookie: forgotten.cookieValue() });
+    await active.settle();
+    setTime(20, forgotten, active);
+    await active.go('absences');
+
+    setTime(31, forgotten, active);
+    await forgotten.tick();
+    assert.match(forgotten.text(), /13,25/, 'session encore ouverte grâce à l\'autre onglet');
+    const asked = sessionChecks(forgotten);
+    setTime(45, forgotten, active);
+    await forgotten.tick();
+    assert.strictEqual(sessionChecks(forgotten), asked, 'le serveur a dit combien de temps il restait');
+
+    setTime(51, forgotten, active);
+    await forgotten.tick();
+    assert.match(forgotten.text(), /Se connecter/, 'trente minutes après la dernière vraie demande');
+});
+
+test('onglet oublié : « Rester connecté » le garde, un document ouvert aussi, et la connexion suivante repart de zéro', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock([expiringIn(604_800)]);
+    const setTime = sharedClock(t);
+    const page = browser();
+    await page.settle();
+    page.byId('remember').checked = true;
+    await page.signIn('reste', 'bon');
+    await page.go('notes');
+    for (const at of [31, 62, 600]) {
+        setTime(at, page);
+        await page.tick();
+    }
+    assert.match(page.text(), /13,25/);
+    assert.strictEqual(sessionChecks(page), 2, 'une à l\'ouverture, une après 30 min, puis plus rien');
+
+    await page.button('Déconnexion').click();
+    await page.settle();
+    await page.signIn('reste', 'bon'); // sans la case, cette fois
+    await page.go('documents');
+    await page.folder('Réseaux').click();
+    await page.settle();
+    await page.button('Aperçu').click();
+    setTime(640, page);
+    await page.tick();
+    assert.ok(page.root.querySelector('dialog.viewer'), 'lire un cours plus de 30 min ne le referme pas');
+    await page.root.querySelector('dialog').close();
+    await page.tick();
+    assert.match(page.text(), /Se connecter/);
+});
+
+test('retour sur l\'onglet : tout écran trop vieux se relit, sans perdre l\'ancien si MyGES est en panne', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    let average = 13.25;
+    mygesMock([
+        expiringIn(604_800),
+        ['/grades', () => json(200, { result: [{ course: 'T1 - Réseaux', trimester_name: 'Semestre 1', average, grades: [12] }] })],
+    ]);
+    const setTime = sharedClock(t);
+    const page = browser();
+    await page.settle();
+    page.byId('remember').checked = true;
+    await page.signIn('retour', 'bon');
+    await page.go('notes');
+    const reads = () => page.requests.filter((url) => url === '/api/notes').length;
+    const before = reads();
+    const comeBack = async (at) => {
+        setTime(at, page);
+        await page.documentListeners.visibilitychange();
+        await page.settle();
+    };
+
+    await comeBack(5);
+    assert.strictEqual(reads(), before, 'cinq minutes : une recherche en cours n\'est pas perdue');
+
+    page.failNext(502, '<html>', '/api/notes');
+    await comeBack(70);
+    assert.strictEqual(reads(), before + 1);
+    assert.match(page.text(), /13,25/, 'l\'écran précédent reste');
+    assert.deepStrictEqual(page.alerts(), []);
+
+    average = 15.5;
+    await comeBack(140); // au-delà du cache d'une heure du serveur
+    assert.match(page.text(), /15,50/);
 });
 
 test('navigation : une icône par entrée, trois groupes, déconnexion en bas du menu', async (t) => {

@@ -76,7 +76,7 @@ Le bot a besoin de trois droits dans ces salons : voir le salon, envoyer des mes
 
 **Le bot garde ton identifiant et ton mot de passe MyGES sur la machine qui l'héberge.** Il en a besoin pour lire MyGES à ta place. Ils sont chiffrés (AES-256-GCM, clé dérivée par scrypt), mais l'hébergeur détient la clé. Ne te connecte donc qu'à une instance dont tu connais l'hébergeur et à qui tu fais confiance.
 
-- `/logout` supprime tes données, y compris dans les copies de secours que le bot garde trois jours sur la même machine.
+- `/logout` supprime tes données, y compris dans les copies de secours que le bot garde trois jours sur la même machine. Seul son journal reste : il cite ton pseudo et ton identifiant Discord, et s'efface au bout de 14 jours.
 - Si MyGES refuse ton mot de passe enregistré, le bot ne le réessaie qu'une fois par jour. Après 30 jours de refus sans nouveau `/login`, il supprime tes données.
 - Le panel, lui, n'enregistre jamais ton mot de passe : il sert une fois à obtenir un jeton de MyGES. La case « Rester connecté » garde ta session (ce jeton, ton nom, ton identifiant et ton numéro MyGES), chiffrée, jusqu'à l'expiration du jeton (7 jours environ). « Mon profil » permet de déconnecter tes autres appareils. Le détail est sur la page de connexion, sous « Ce qu'on retient, ou pas ».
 - Tes documents et les photos ne font que passer : ils ne sont pas enregistrés sur le serveur.

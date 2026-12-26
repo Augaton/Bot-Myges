@@ -241,8 +241,8 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
         return forwarded || peer || 'inconnue';
     };
 
-    const requireSession = (req: http.IncomingMessage, limiter = requests): Session => {
-        const session = sessions.get(readCookie(req));
+    const requireSession = (req: http.IncomingMessage, limiter = requests, touch = true): Session => {
+        const session = sessions.get(readCookie(req), touch);
         if (!session) throw new HttpError(401, 'Session expirée.');
         if (!limiter.hit(session.account)) throw new HttpError(429, 'Trop de requêtes. Réessaie dans un instant.');
         return session;
@@ -685,7 +685,12 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
         const session = () => requireSession(req);
         const fileRoute = url.pathname.match(/^\/api\/documents\/([\w-]{1,40})(?:\/([\w-]{1,40}))?$/);
         switch (url.pathname) {
-            case '/api/session': return sendJson(res, 200, { name: session().name });
+            case '/api/session': {
+                // `left` : ce qu'il lui reste à vivre, en ms. Le demander ne la prolonge pas, sinon un
+                // onglet oublié la garderait ouverte (voir checkSession dans assets/panel/app.js).
+                const s = requireSession(req, requests, false);
+                return sendJson(res, 200, { name: s.name, left: Math.min(s.idleUntil, s.expiresAt) - Date.now() });
+            }
             case '/api/home': return sendJson(res, 200, await home(session()));
             case '/api/agenda': return sendJson(res, 200, await agenda(session(), url));
             case '/api/examens': {

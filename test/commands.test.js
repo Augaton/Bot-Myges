@@ -215,7 +215,9 @@ test('se déconnecter depuis le tableau de bord : une confirmation d\'abord, pui
     await logout.default.execute(i);
     assert.ok(!hasAccount('u-hub'));
     assert.deepStrictEqual(out.updates[0].components, [], 'la confirmation est remplacée, sans bouton');
-    assert.match(out.updates[0].embeds[0].toJSON().title, /Déconnexion réussie/);
+    const { title, description } = out.updates[0].embeds[0].toJSON();
+    assert.match(title, /Déconnexion réussie/);
+    assert.match(description, /7 jours environ si tu as coché « Rester connecté »/, 'fermer le navigateur ne ferme pas cette session-là');
 });
 
 test('pas encore connecté : depuis un bouton, /notes et /alertes proposent « Se connecter »', async (t) => {
