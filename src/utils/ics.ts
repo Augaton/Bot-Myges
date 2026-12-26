@@ -1,6 +1,8 @@
 // Export de l'emploi du temps au format iCalendar (RFC 5545), importable dans
 // Google Agenda, Apple Calendrier, Outlook, etc.
-import { courseName, coursePlace } from './format';
+import { dayKey } from './datePicker';
+import type { Deadline } from './deadlines';
+import { courseName, coursePlace, hasDeadlineTime, isExam } from './format';
 
 const CRLF = '\r\n';
 
@@ -45,8 +47,34 @@ export function foldLine(line: string): string {
     return parts.join(`${CRLF} `);
 }
 
-/** Calendrier .ics des cours MyGes donnés (items bruts de l'API agenda). */
-export function buildIcs(courses: any[], now = new Date()): string {
+/** Titre d'un cours. Un examen le dit en tête : dans un calendrier, seul le titre se voit. */
+function courseTitle(course: any): string {
+    const name = courseName(course);
+    return isExam(course) && !/examen/i.test(name) ? `Examen · ${name}` : name;
+}
+
+/**
+ * Un rendu : un instant à l'heure limite, ou toute la journée si MyGES n'en donne pas.
+ * Sans DTEND, comme le permet le format (§3.6.1), et sans marquer l'étudiant occupé.
+ */
+function deadlineEvent(d: Deadline, stamp: string): string[] {
+    const date = new Date(d.at);
+    const description = [d.course, d.desc].filter(Boolean).join('\n');
+    return [
+        'BEGIN:VEVENT',
+        // Tiré du projet et de l'étape, pas de la date : une échéance reportée se déplace.
+        `UID:rendu-${d.key.replace(/[^\w-]/g, '-')}@botmyges`,
+        `DTSTAMP:${stamp}`,
+        hasDeadlineTime(d.at) ? `DTSTART:${icsDate(date)}` : `DTSTART;VALUE=DATE:${dayKey(date).replace(/-/g, '')}`,
+        `SUMMARY:${escapeText(`${d.type} · ${d.project}`)}`,
+        ...(description ? [`DESCRIPTION:${escapeText(description)}`] : []),
+        'TRANSP:TRANSPARENT',
+        'END:VEVENT',
+    ];
+}
+
+/** Calendrier .ics des cours MyGes donnés (items bruts de l'API agenda) et des rendus. */
+export function buildIcs(courses: any[], now = new Date(), deadlines: Deadline[] = []): string {
     const lines = [
         'BEGIN:VCALENDAR',
         'VERSION:2.0',
@@ -85,12 +113,14 @@ export function buildIcs(courses: any[], now = new Date()): string {
             `DTSTAMP:${stamp}`,
             `DTSTART:${icsDate(start)}`,
             `DTEND:${icsDate(end)}`,
-            `SUMMARY:${escapeText(courseName(c))}`,
+            `SUMMARY:${escapeText(courseTitle(c))}`,
         );
         if (location) lines.push(`LOCATION:${escapeText(location)}`);
         if (description) lines.push(`DESCRIPTION:${escapeText(description)}`);
         lines.push('END:VEVENT');
     }
+
+    for (const d of deadlines) lines.push(...deadlineEvent(d, stamp));
 
     lines.push('END:VCALENDAR');
     return lines.map(foldLine).join(CRLF) + CRLF;

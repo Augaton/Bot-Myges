@@ -1,6 +1,6 @@
 // Réponses de l'API du panel : seulement ce que l'écran affiche, jamais la réponse
 // brute de MyGes. Tout est du texte : le navigateur l'insère sans l'interpréter.
-import { courseName, coursePlace, fullName, getNextStep, groupChoiceOpen, groupFiles, ownGroup, paragraphs, snippet } from '../utils/format';
+import { courseName, coursePlace, fullName, getNextStep, groupChoiceOpen, groupFiles, isExam, ownGroup, paragraphs, snippet } from '../utils/format';
 import { generalAverage, toSubject } from '../utils/grades';
 import { campusOf, CourseCampus, REMOTE_CAMPUS } from '../utils/campuses';
 import { dayKey } from '../utils/datePicker';
@@ -35,6 +35,7 @@ export function coursesView(raw: any) {
             campus: courseCampus(c, place),
             teacher: String(c?.teacher ?? ''),
             type: String(c?.type ?? ''),
+            exam: isExam(c),
             modality: String(c?.modality ?? ''),
             comment: snippet(typeof c?.comment === 'string' ? c.comment : '', 500),
             rooms: list(c?.rooms).map((r) => ({ name: String(r?.name ?? ''), floor: String(r?.floor ?? '') })),
@@ -275,7 +276,7 @@ export function monthDays(raw: any) {
     for (const course of coursesView(raw)) {
         const day = (days[dayKey(new Date(course.start))] ??= { count: 0, exam: false });
         day.count++;
-        if (course.type === 'Examen') day.exam = true;
+        if (course.exam) day.exam = true;
     }
     return days;
 }

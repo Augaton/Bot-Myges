@@ -688,6 +688,12 @@ export function createPanel({ trustProxy, tls, sessionsFile, feedsDir, ticketsDi
             case '/api/session': return sendJson(res, 200, { name: session().name });
             case '/api/home': return sendJson(res, 200, await home(session()));
             case '/api/agenda': return sendJson(res, 200, await agenda(session(), url));
+            case '/api/examens': {
+                const s = session();
+                const today = startOfDay(new Date());
+                const courses = coursesView(await read(s, (t) => getTimetable(s.key, t, today, addDays(today, ICS_WEEKS * 7))));
+                return sendJson(res, 200, courses.filter((c) => c.exam && c.end > Date.now()));
+            }
             case '/api/annees': {
                 const s = session();
                 const [current, years] = await Promise.all([currentYear(s), read(s, (t) => getYears(s.key, t))]);

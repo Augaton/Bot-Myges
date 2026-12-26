@@ -1,5 +1,6 @@
 import { GesAuthenticationToken } from '../types/auth';
 import { FileTooLargeError, MyGesError } from '../errors';
+import { noteRead } from '../health';
 import { log } from '../../utils/logger';
 import { fetchTrusted } from '../trusted';
 
@@ -89,9 +90,16 @@ export interface DownloadedFile {
 export abstract class BaseService {
   /** Requête JSON : renvoie `result`, ou null si MyGes répond sans corps (204). */
   static async request<T = any>(credentials: GesAuthenticationToken, method: string, url: string): Promise<T> {
-    const response = await this.send(credentials, method, url, REQUEST_TIMEOUT_MS);
-    const body = await readBounded(response, MAX_JSON_BYTES);
-    return (body.length ? (JSON.parse(body.toString('utf-8')) as { result: T }).result : null) as T;
+    try {
+      const response = await this.send(credentials, method, url, REQUEST_TIMEOUT_MS);
+      const body = await readBounded(response, MAX_JSON_BYTES);
+      const result = (body.length ? (JSON.parse(body.toString('utf-8')) as { result: T }).result : null) as T;
+      noteRead(true);
+      return result;
+    } catch (e: any) {
+      if (e?.status !== 401) noteRead(false); // 401 : ce compte seul est refusé
+      throw e;
+    }
   }
 
   /**

@@ -62,7 +62,7 @@ export const BOT_VERSION = `v${JSON.parse(fs.readFileSync(path.join(ROOT, 'packa
  * virgules). Aucun par défaut : le dépôt est public, et une installation d'un
  * tiers ne doit donner de droits à personne.
  */
-const OWNER_IDS = new Set(
+export const OWNER_IDS: ReadonlySet<string> = new Set(
     (process.env.OWNER_IDS ?? '').split(',').map((id) => id.trim()).filter(Boolean)
 );
 

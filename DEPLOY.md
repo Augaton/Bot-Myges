@@ -52,7 +52,7 @@ d'`index.js`, ou systemd ci-dessous.
 |---|---|---|
 | `DISCORD_TOKEN` | oui | Token du bot. Absent → le processus refuse de démarrer. |
 | `ENCRYPTION_KEY` | oui | Au moins 32 caractères (exactement 32 pour relire des données antérieures à la v3.4). Sert à chiffrer les identifiants MyGes. |
-| `OWNER_IDS` | non | ID(s) Discord du/des propriétaire(s), séparés par des virgules. Peuvent utiliser `/config` sur tout serveur, même sans être admin. Absent ou vide : aucun propriétaire. |
+| `OWNER_IDS` | non | ID(s) Discord du/des propriétaire(s), séparés par des virgules. Peuvent utiliser `/config` sur tout serveur, même sans être admin, et reçoivent les MP de surveillance (voir plus bas). Absent ou vide : aucun propriétaire. |
 | `DB_FILE` | non | Fichier de persistance (défaut : `<racine>/saved_data.json`). |
 | `CAMPUS_FILE` | non | Codes d'accès des campus (défaut : `<racine>/campus.json`). |
 | `PANEL_PUBLIC_URL` | non | Adresse `https://` du panel, donnée par `/panel` et l'annonce de mise à jour. Absente : `/panel` dit que le panel n'est pas disponible, et l'annonce ne donne pas de lien. |
@@ -71,6 +71,34 @@ Au démarrage, le bot ramène `.env`, `saved_data.json` et `campus.json` en mode
 ce qui rattrape un envoi par SFTP. Il signale aussi une copie
 `saved_data.json.bak-avant-scrypt` restante, à supprimer : elle n'est pas effacée
 par `/logout`.
+
+## Surveillance
+
+Les propriétaires (`OWNER_IDS`) reçoivent un MP dans trois cas :
+
+- **Le bot a planté.** Le MP part au redémarrage, avec la cause si le bot a pu la noter ; sinon,
+  l'arrêt a été brutal (mémoire épuisée, processus tué, machine coupée). Un MP toutes les
+  6 heures au plus : si le bot plante en boucle, le suivant compte les redémarrages. Un arrêt
+  normal (`SIGTERM`, `SIGINT`) n'envoie rien ; le bouton « Kill » d'un panel, si.
+- **MyGES est illisible pour tout le monde** depuis au moins 3 heures. Un MP par panne.
+- **La copie de secours du jour est impossible.** Un MP par jour au plus.
+
+L'état nécessaire est gardé dans `saved_data.json.etat`, à côté de `saved_data.json`. Il ne
+contient que des dates et des causes d'arrêt : l'effacer est sans risque.
+
+L'API de MyGES n'est pas documentée. Le bot compare donc ce qu'il reçoit aux champs dont il se
+sert, et l'écrit dans les journaux à la première lecture, puis à chaque changement :
+
+```
+[FORMAT] MyGES, cours : champs attendus présents. Types vus : Cours, Examen.
+[FORMAT] MyGES, dépôts : jamais vus : pgr_id. Reçus : …
+```
+
+`/serveurs` en donne le résumé. Seuls des noms de champs et des types de cours sont retenus. Un
+champ « jamais vu » n'est pas toujours une erreur, car MyGES peut omettre un champ vide : le bot en
+tient compte sur tous les comptes, depuis son démarrage. Les examens sont reconnus au type
+« Examen » (`isExam`, dans `src/utils/format.ts`) : si MyGES en écrit un autre, c'est là qu'il se
+change, pour les MP, le calendrier et le panel à la fois.
 
 ## Copies de secours
 
@@ -428,7 +456,8 @@ redémarrages. Une déconnexion efface l'entrée. Quand le jeton expire, l'étud
 
 Le bouton « Mon lien d'abonnement » de `/panel` donne un lien d'abonnement d'agenda (`https://<adresse>/agenda/<secret>.ics`). Le bot
 garde le secret chiffré avec sa clé, comme les identifiants, et prépare toutes les 30 minutes les 12
-prochaines semaines, chiffrées avec ce secret, dans `PANEL_FEEDS_DIR`. Le panel sert ce fichier sans
+prochaines semaines de cours et les rendus à venir (relus une fois par heure), chiffrés avec ce
+secret, dans `PANEL_FEEDS_DIR`. Le panel sert ce fichier sans
 la clé du bot : le fichier seul ne donne rien. Le lien est un secret : nginx ne doit pas l'écrire dans
 ses journaux (`location /agenda/` avec `access_log off` et `error_log /dev/null crit`, voir
 `deploy/nginx/panel.conf` : panel arrêté, nginx écrirait sinon la requête entière dans `error.log`). « Nouveau

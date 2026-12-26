@@ -2,7 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { dist } = require('./helpers');
 
-const { absenceEvents, gradeEvents, upcomingDeadlines, dueReminders, agendaChanges } = dist('tasks/personalAlerts.js');
+const { absenceEvents, gradeEvents, dueReminders, agendaChanges } = dist('tasks/personalAlerts.js');
+const { upcomingDeadlines } = dist('utils/deadlines.js');
 
 const H = 3_600_000;
 

@@ -547,6 +547,7 @@ test('vues : événements séparés entre à venir et passés', () => {
 test('vues : un examen reste identifiable dans l\'agenda', () => {
     const [c] = views.coursesView([{ reservation_id: 1, name: 'T1 - Web', type: 'Examen', start_date: 1000, end_date: 2000 }]);
     assert.strictEqual(c.type, 'Examen');
+    assert.strictEqual(c.exam, true);
 });
 
 test('vues : détail d\'un cours et syllabus, sans champ superflu', () => {

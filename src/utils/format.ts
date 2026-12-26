@@ -61,6 +61,9 @@ export function courseName(raw: any): string {
     return String(raw?.name || 'Cours').replace(/^T\d+\s-\s/i, '').trim();
 }
 
+/** Vrai pour un examen de l'agenda. Seul endroit qui connaît le nom que lui donne MyGES. */
+export const isExam = (course: any): boolean => /^examen/i.test(String(course?.type ?? '').trim());
+
 /**
  * Lieu d'un cours : « Distanciel », ou ses salles suivies du campus
  * (« Salle 12 (Nation 1) »). Vide tant qu'aucune salle n'est attribuée.

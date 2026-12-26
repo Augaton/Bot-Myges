@@ -14,6 +14,7 @@ import { LOGOUT_CONFIRM_ID } from './commands/logout';
 import { FEED_PREFIX, handleFeedButton } from './commands/panel';
 import { handleHelpButton, HELP_NEWS_ID } from './commands/help';
 import { runProjectCheck } from './tasks/projects';
+import { HEALTH_CHECK_INTERVAL, markStarted, markStopped, runHealthCheck } from './tasks/ownerAlerts';
 import { PERSONAL_CHECK_INTERVAL, runPersonalCheck } from './tasks/personalAlerts';
 import { announceUpdateIfNeeded } from './tasks/announceUpdate';
 import { FEED_INTERVAL, runFeedRefresh } from './tasks/agendaFeeds';
@@ -50,7 +51,7 @@ if (fs.existsSync(LEGACY_BACKUP)) {
     log('STORE', `${LEGACY_BACKUP} existe encore : cette copie garde d'anciens identifiants, même après /logout. Supprime-la.`);
 }
 
-backupData();
+const firstBackup = backupData();
 
 const client = new Client({
     intents: [GatewayIntentBits.Guilds],
@@ -75,6 +76,7 @@ function shutdown(reason: string, code: number) {
     if (shuttingDown) return;
     shuttingDown = true;
     log('SHUTDOWN', `${reason}, arrêt en cours...`);
+    markStopped(reason, code);
     for (const t of timers) clearInterval(t);
     // Garde-fou : quoi qu'il arrive, le processus se termine.
     setTimeout(() => process.exit(code), 10_000).unref();
@@ -157,6 +159,8 @@ client.on(Events.GuildDelete, (guild) => forgetGuild(guild.id));
 // --- INIT ---
 client.once(Events.ClientReady, async (ready) => {
     log('BOOT', `Bot connecté : ${ready.user.tag} (${BOT_VERSION}) · Node ${process.version} · fuseau ${process.env.TZ}`);
+    markStarted();
+    void runHealthCheck(client, firstBackup);
     const panelHint = panelLinkHint();
     if (panelHint) log('PANEL', panelHint);
 
@@ -195,8 +199,9 @@ client.once(Events.ClientReady, async (ready) => {
         setInterval(runFeedRefresh, FEED_INTERVAL),
         setInterval(watchGateway, 60_000),
         setInterval(logHealth, 60 * 60 * 1000),
-        // Copie de secours : une par jour, la première heure venue.
-        setInterval(backupData, 60 * 60 * 1000),
+        // Copie de secours (une par jour, la première heure venue), puis MP au
+        // propriétaire si quelque chose va mal.
+        setInterval(() => runHealthCheck(client, backupData()), HEALTH_CHECK_INTERVAL),
     );
     logHealth();
 });

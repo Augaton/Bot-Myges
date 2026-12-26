@@ -21,7 +21,8 @@ import { MyGesError } from '../myges/errors';
 import { addDays, dayKey } from '../utils/datePicker';
 import { DmResult, sendDM } from '../utils/dm';
 import { courseSources, toDocuments } from '../utils/documents';
-import { courseName, coursePlace, discordDeadline, getCourseIcon, groupChoiceOpen, groupFiles, hasDeadlineTime, ownGroup, snippet } from '../utils/format';
+import { Deadline, upcomingDeadlines } from '../utils/deadlines';
+import { courseName, coursePlace, discordDeadline, getCourseIcon, groupChoiceOpen, hasDeadlineTime, isExam, ownGroup, snippet } from '../utils/format';
 import { toSubject } from '../utils/grades';
 import { log, logError } from '../utils/logger';
 import { md } from '../utils/markdown';
@@ -276,47 +277,6 @@ async function checkAbsences(check: UserCheck, token: GesAuthenticationToken): P
 }
 
 // ---------------------------------------------------------------- Rappels
-
-export interface Deadline {
-    key: string;
-    at: number;
-    project: string;
-    course: string;
-    type: string;
-    desc: string;
-    /** Fichiers déjà déposés par le groupe de l'étudiant ; null si on ne peut pas le dire. */
-    deposits: number | null;
-}
-
-/**
- * Échéances à venir de tous les projets (étapes, ou fin de projet à défaut).
- * `uid` : l'identifiant MyGES de l'étudiant, sans lequel ses dépôts restent inconnus.
- */
-export function upcomingDeadlines(projects: any[], now: number, uid: number | null = null): Deadline[] {
-    const out: Deadline[] = [];
-    for (const p of projects) {
-        const group = ownGroup(p, uid);
-        const project = String(p?.name || 'Projet');
-        const course = String(p?.course_name || '');
-        const steps: any[] = Array.isArray(p?.steps) && p.steps.length
-            ? p.steps
-            : [{ psp_limit_date: p?.end_date, psp_type: 'Rendu final', psp_id: 'fin' }];
-        for (const s of steps) {
-            const at = Number(s?.psp_limit_date);
-            if (!Number.isFinite(at) || at <= now) continue;
-            out.push({
-                key: `${p?.project_id}|${s?.psp_id ?? s?.psp_number ?? at}`,
-                at,
-                project,
-                course,
-                type: String(s?.psp_type || 'Étape'),
-                desc: snippet(s?.psp_desc || '', 200),
-                deposits: group && s?.psp_id !== 'fin' ? groupFiles(s, group).length : null,
-            });
-        }
-    }
-    return out;
-}
 
 /**
  * Rappels à envoyer maintenant. Pour chaque échéance, seul le seuil atteint le
@@ -624,7 +584,7 @@ function sameSnapshot(next: AgendaSnapshot, previous: AgendaSnapshot | null, now
 /** Examens de l'agenda qui n'ont pas commencé, du plus proche au plus lointain. */
 export function upcomingExams(courses: any[], now: number) {
     return courses
-        .filter((c) => c?.type === 'Examen' && Number(c?.start_date) > now && Number.isFinite(Number(c?.end_date)))
+        .filter((c) => isExam(c) && Number(c?.start_date) > now && Number.isFinite(Number(c?.end_date)))
         .map((c) => {
             const exam: SeenCourse = { name: courseName(c), start: Number(c.start_date), end: Number(c.end_date), place: coursePlace(c) };
             return { ...exam, key: `examen|${c.reservation_id ?? `${exam.name}|${exam.start}`}` };

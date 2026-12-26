@@ -70,7 +70,7 @@ const command: Command = {
                 { name: '🔐 Compte', value: '` /login ` : Se connecter (via formulaire sécurisé)\n` /panel ` : Le panel web et ton abonnement calendrier\n` /logout ` : Se déconnecter et supprimer tes données' },
                 { name: '📅 Au quotidien', value: '` /agenda ` : Ta semaine en image, le prochain cours en tête\n` /notes ` : Tes moyennes par matière en image' },
                 { name: '🔒 Pour toi seul', value: '` /alertes ` : Notes, absences, rendus, examens, agenda, supports de cours et événements en MP\n` /campus ` : Adresses et codes d\'accès des campus' },
-                { name: '🌐 Dans le panel', value: 'Absences, projets, documents, profil, annuaire, actualités et événements : ` /panel ` te donne le lien.' },
+                { name: '🌐 Dans le panel', value: 'Examens, absences, projets, documents, profil, annuaire, actualités et événements : ` /panel ` te donne le lien.' },
                 { name: '⚙️ Administrateurs', value: '` /config ` : Salons du bot et tableau de bord à boutons, pour que personne n\'ait de commande à taper' },
                 { name: '🖥️ État', value: `MyGES : ${await mygesStatus()}\nBot ${BOT_VERSION}, en ligne depuis ${formatUptime(process.uptime())}` },
                 { name: '💡 Astuce', value: "Mes réponses ne sont visibles que par toi. Le bouton **📢 Partager dans le salon** en publie une copie pour tout le monde, pratique pour montrer un emploi du temps sans que l'autre ait à lancer la commande." },

@@ -161,6 +161,45 @@ test('nouveau lien : l\'ancien cesse de fonctionner ; la mise à jour suit l\'ag
     courseName = 'Réseaux avancés';
 });
 
+test('rendus dans l\'abonnement : relus une fois par heure, gardés si leur lecture échoue', async (t) => {
+    quiet(t);
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+    let projects = () => json(200, { result: [{ project_id: 7, name: 'Portfolio', steps: [{ psp_id: 1, psp_type: 'Rendu', psp_limit_date: Date.now() + 40 * 86_400_000 }] }] });
+    let reads = 0;
+    kordis();
+    const others = globalThis.fetch;
+    globalThis.fetch = async (url) => {
+        if (!String(url).includes('/projects')) return others(url);
+        reads++;
+        return projects();
+    };
+    account('rendus');
+    const { secret } = await run('rendus');
+    const calendar = async () => (await feed(secret)).text;
+    assert.match(await calendar(), /SUMMARY:Rendu · Portfolio/);
+    assert.match(await calendar(), /Réseaux avancés/);
+
+    const pass = async (minutes) => { t.mock.timers.tick(minutes * 60_000); await runFeedRefresh(); };
+    // Un seul abonné traité : la pause entre deux abonnés attendrait une vraie horloge.
+    store.loadData().feeds = { rendus: store.loadData().feeds.rendus };
+    await pass(30);
+    assert.strictEqual(reads, 1, 'demi-heure : les rendus ne sont pas relus');
+    projects = () => json(403, {});
+    courseName = 'Cours déplacé';
+    mygesData.forgetUser('rendus');
+    await pass(30);
+    assert.strictEqual(reads, 2);
+    assert.match(await calendar(), /Cours déplacé/, 'les cours suivent');
+    assert.match(await calendar(), /Portfolio/, 'les derniers rendus lus restent');
+
+    projects = () => json(200, { result: [] });
+    await pass(30);
+    assert.doesNotMatch(await calendar(), /Portfolio/, 'relus dès que possible');
+    courseName = 'Réseaux avancés';
+    await run('rendus', 'supprimer');
+    kordis();
+});
+
 test('supprimer, puis /logout : le lien cesse de fonctionner, rien ne reste', async (t) => {
     quiet(t);
     kordis();

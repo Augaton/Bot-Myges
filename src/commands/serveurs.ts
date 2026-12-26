@@ -3,6 +3,7 @@ import {
 } from 'discord.js';
 import { Command, CommandInteraction } from '../core/command';
 import { BOT_VERSION, isBotOwner } from '../config';
+import { formatReport } from '../core/mygesFormat';
 import { hasAccount, loadData, SavedData, sessionCount } from '../core/store';
 import { md } from '../utils/markdown';
 
@@ -55,6 +56,7 @@ export function serversReport(guilds: GuildInfo[], data: SavedData = loadData())
             { name: 'Abonnements d\'agenda', value: String(Object.keys(data.feeds ?? {}).length), inline: true },
             { name: 'Configurations sans serveur', value: orphans ? `${orphans} (serveurs quittés)` : 'Aucune', inline: true },
             { name: 'Version', value: BOT_VERSION, inline: true },
+            { name: 'Format de MyGES depuis le démarrage', value: md(formatReport().join('\n')).slice(0, 1024) || 'Rien de lu pour le moment.' },
         )
         .setTimestamp();
 }

@@ -11,6 +11,7 @@ import { ProjectService } from '../myges/services/project';
 import { SchoolService } from '../myges/services/school';
 import { getCurrentYear } from '../utils/schoolYear';
 import { logError } from '../utils/logger';
+import { noteCourses, noteEvents, noteProjects } from './mygesFormat';
 import type { GesAuthenticationToken } from '../myges/types/auth';
 
 const TTL_MS = {
@@ -92,8 +93,11 @@ export function forgetAssignments(userId: string) {
 }
 
 export function getTimetable(userId: string, token: GesAuthenticationToken, start: Date, end: Date): Promise<any[]> {
-    return cached(userId, `agenda|${start.getTime()}|${end.getTime()}`, TTL_MS.timetable, async () =>
-        (await TimetableService.getTimetable(token, start, end)) || []);
+    return cached(userId, `agenda|${start.getTime()}|${end.getTime()}`, TTL_MS.timetable, async () => {
+        const courses = (await TimetableService.getTimetable(token, start, end)) || [];
+        noteCourses(courses);
+        return courses;
+    });
 }
 
 export function getGrades(userId: string, token: GesAuthenticationToken, year = getCurrentYear()): Promise<any[]> {
@@ -125,7 +129,11 @@ export function getSyllabus(userId: string, token: GesAuthenticationToken, rcId:
 }
 
 export function getEvents(userId: string, token: GesAuthenticationToken): Promise<any[]> {
-    return cached(userId, 'events', TTL_MS.profile, async () => (await SchoolService.getEvents(token)) || []);
+    return cached(userId, 'events', TTL_MS.profile, async () => {
+        const events = (await SchoolService.getEvents(token)) || [];
+        noteEvents(events);
+        return events;
+    });
 }
 
 const photoLink = (person: any): string | null =>
@@ -293,7 +301,10 @@ export function getNews(userId: string, token: GesAuthenticationToken): Promise<
 }
 
 /** Un brouillon n'existe pas encore pour les étudiants : ni annonce, ni rappel, ni affichage. */
-const published = (items: any[] | null | undefined) => (items ?? []).filter((p) => !p?.is_draft);
+function published(items: any[] | null | undefined) {
+    noteProjects(items);
+    return (items ?? []).filter((p) => !p?.is_draft);
+}
 
 export function getProjects(userId: string, token: GesAuthenticationToken, year = getCurrentYear()): Promise<any[]> {
     return cached(userId, `projects|${year}`, ttlFor(year, TTL_MS.projects), async () => published(await ProjectService.getProjects(token, year)));

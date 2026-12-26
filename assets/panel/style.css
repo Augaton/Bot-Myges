@@ -201,7 +201,6 @@ nav a[aria-current="page"] .ic, .plus[data-current] .ic { color: var(--accent); 
 .plus[aria-expanded="true"] ~ .more { display: grid; }
 .more a, .more button { flex-direction: row; justify-content: flex-start; gap: 10px; min-height: 52px; padding: 0 10px; border: 1px solid var(--line); color: var(--text); font-size: var(--fs-md); font-weight: 600; }
 .more a[aria-current="page"] { border-color: var(--accent); }
-.more > a:last-of-type { grid-column: 1 / -1; }
 .more .ic { box-sizing: content-box; width: 1.25rem; height: 1.25rem; padding: 8px; border-radius: var(--radius); background: var(--accent-soft); color: var(--accent); }
 .more .logout { grid-column: 1 / -1; justify-content: center; color: var(--muted); }
 .more .logout .ic { box-sizing: border-box; padding: 0; background: none; color: inherit; }
@@ -346,6 +345,10 @@ p.hero { margin: 0; }
 /* Échéances */
 .dues > li { align-items: center; min-height: 52px; padding-block: 6px; }
 .dues .course { align-items: center; }
+/* Page Examens : sous la ligne, alignés sur son texte, la note à viser et les supports. */
+.dues > li.footed { flex-wrap: wrap; gap: 4px; padding-block: 10px; }
+.due-foot { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding-left: calc(2.5rem + 12px); }
+.due-foot p { flex: 1 1 14rem; min-width: 0; margin: 0; }
 .date-chip { display: flex; flex: none; flex-direction: column; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--bg); line-height: 1.1; }
 .date-chip span { font-size: var(--fs-xs); font-weight: 600; color: var(--muted); }
 .date-chip b { font-size: var(--fs-md); font-weight: 600; }
@@ -883,7 +886,6 @@ button.day.today { box-shadow: inset 0 0 0 2px var(--accent); }
   nav .ic { width: 1.25rem; height: 1.25rem; }
   .more a, .more button { gap: 10px; min-height: var(--control); padding: 0 10px; border: 0; font-weight: 400; color: var(--muted); }
   .more a[aria-current="page"] { color: var(--text); font-weight: 600; }
-  .more > a:last-of-type { grid-column: auto; }
   .more .ic { box-sizing: border-box; width: 1.25rem; height: 1.25rem; padding: 0; background: none; color: inherit; }
   .more a[aria-current="page"] .ic { color: var(--accent); }
   .more .logout { margin-top: auto; justify-content: flex-start; }

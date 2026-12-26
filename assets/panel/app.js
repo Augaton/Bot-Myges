@@ -59,6 +59,7 @@ const ICONS = {
   calendar: 'M5 5h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V7a2 2 0 012-2zM3 10h18M8 3v4M16 3v4',
   notes: 'M5 21V11M12 21V4M19 21v-7',
   flag: 'M5 21V4M5 4h11l-2 4 2 4H5',
+  exam: 'M2 9l10-5 10 5-10 5zM6 11.5V16c0 1.7 2.7 3 6 3s6-1.3 6-3v-4.5M22 9v6',
   absences: 'M15 20v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1M9 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7M17 8l5 5M22 8l-5 5',
   docs: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2z',
   news: 'M4 4h13a1 1 0 011 1v15a1 1 0 01-1 1H6a2 2 0 01-2-2zM18 9h2a1 1 0 011 1v8a2 2 0 01-2 2M8 8h6M8 12h6M8 16h4',
@@ -210,6 +211,7 @@ const VIEWS = {
   accueil: { label: 'Accueil', icon: 'home', render: homeView },
   agenda: { label: 'Agenda', icon: 'calendar', render: agendaView },
   notes: { label: 'Notes', icon: 'notes', render: notesView },
+  examens: { label: 'Examens', icon: 'exam', render: examsView },
   absences: { label: 'Absences', icon: 'absences', render: absencesView },
   projets: { label: 'Projets', icon: 'flag', render: projectsView },
   documents: { label: 'Documents', icon: 'docs', render: documentsView },
@@ -223,7 +225,7 @@ const VIEWS = {
 // Sur téléphone, ces écrans sont dans la barre du bas ; les autres, sous « Plus ».
 // Sur ordinateur, la barre latérale les range en trois groupes.
 const PRIMARY = ['accueil', 'agenda', 'notes', 'projets'];
-const MORE = [['Suivi', ['absences', 'documents']], ['École', ['actualites', 'evenements', 'annuaire']]];
+const MORE = [['Suivi', ['examens', 'absences', 'documents']], ['École', ['actualites', 'evenements', 'annuaire']]];
 const SKELETON_DELAY_MS = 150;
 
 let main;
@@ -431,7 +433,8 @@ function campusCard(campus) {
       copy));
 }
 
-function showCourse(c) {
+/** Détail d'un cours. `subject` : ses notes, pour un examen dont on cherche la note à viser. */
+function showCourse(c, subject = null) {
   const rooms = c.rooms?.filter((r) => r.name) ?? [];
   const { dialog, body } = showDialog(c.name, c.campus && campusCard(c.campus), facts([
     ['Date', day(c.start)],
@@ -446,7 +449,15 @@ function showCourse(c) {
     ['Effectif', c.students && `${c.students} étudiants`],
     ['Présence', c.signature && 'Signature électronique'],
   ]), c.comment && h('p', { class: 'body-text' }, c.comment));
+  if (subject && awaitsExam(subject)) body.append(examGoal(subject));
   if (c.rcId) addCourseExtras(c.rcId, dialog, body);
+}
+
+/** Ouvre dans Documents les supports d'une matière ; `year` vide pour l'année en cours. */
+function openSupports(rcId, year = '') {
+  setSchoolYear(year);
+  openFolder = rcId;
+  location.hash = '#documents';
 }
 
 /** Supports et syllabus de la matière, ajoutés dès qu'ils sont là : la fenêtre s'ouvre sans attendre. */
@@ -460,10 +471,8 @@ async function addCourseExtras(rcId, dialog, body, year = '') {
     body.append(h('button', {
       type: 'button',
       onclick: () => {
-        setSchoolYear(year); // les supports de l'année de ce cours
-        openFolder = rcId;
         dialog.close();
-        location.hash = '#documents';
+        openSupports(rcId, year);
       },
     }, 'Voir les supports de cours'));
   }
@@ -624,7 +633,7 @@ function homeHero(courses, todays, now) {
   return h('button', { type: 'button', class: `hero${live ? ' live' : ''}`, onclick: () => showCourse(next) },
     h('span', { class: 'hero-top' }, h('span', {}, label), next.campus && campusChip(next.campus)),
     h('span', { class: 'name' }, next.name),
-    (meta || next.type === 'Examen') && h('span', { class: 'hero-meta' }, meta, next.type === 'Examen' && h('span', { class: 'tag' }, 'Examen')),
+    (meta || next.exam) && h('span', { class: 'hero-meta' }, meta, next.exam && h('span', { class: 'tag' }, 'Examen')),
     live && withVars(h('span', { class: 'pbar', 'aria-hidden': 'true' }, h('span', { class: 'bar-fill' })), { '--value': (now - next.start) / (next.end - next.start) }),
     live && h('span', { class: 'hero-foot num' }, h('span', {}, time(next.start)), h('span', {}, `Reste ${inTime(next.end - now)}`), h('span', {}, time(next.end))),
     courses[1] && h('span', { class: 'hero-then' }, thenLine(next, courses[1])));
@@ -644,7 +653,7 @@ function todaySection(todays, now) {
         h('span', { class: 'flow-time num' }, h('b', {}, time(c.start)), h('span', { class: 'muted' }, time(c.end))),
         h('span', { class: `flow-dot${c.campus ? ` c-${c.campus.key}` : ''}`, 'aria-hidden': 'true' }),
         h('button', { type: 'button', class: 'flow-body', onclick: () => showCourse(c) },
-          h('span', { class: 'flow-name' }, c.name, live && h('span', { class: 'tag live-tag' }, 'En cours'), over && h('span', { class: 'tag' }, 'Terminé'), c.type === 'Examen' && h('span', { class: 'tag exam' }, 'Examen')),
+          h('span', { class: 'flow-name' }, c.name, live && h('span', { class: 'tag live-tag' }, 'En cours'), over && h('span', { class: 'tag' }, 'Terminé'), c.exam && h('span', { class: 'tag exam' }, 'Examen')),
           (c.campus || where) && h('span', { class: 'flow-meta' }, c.campus && campusChip(c.campus), where && h('span', { class: 'muted' }, where)),
           live && withVars(h('span', { class: 'mini', 'aria-hidden': 'true' }, h('span', { class: 'bar-fill' })), { '--value': (now - c.start) / (c.end - c.start) }))),
     ];
@@ -671,8 +680,8 @@ function statTiles(data, courses) {
   return tiles.length ? h('ul', { class: 'tiles', 'aria-label': 'Chiffres du semestre' }, tiles) : null;
 }
 
-/** Une échéance : sa date, son nom, ce qu'elle est, et dans combien de temps. */
-function dueRow({ date, title, meta, campus, href, open }) {
+/** Une échéance : sa date, son nom, ce qu'elle est, et dans combien de temps. `foot` : une seconde ligne, hors du bouton. */
+function dueRow({ date, title, meta, campus, href, open, foot }) {
   const soon = date - Date.now() <= 3 * DAY;
   const content = [
     h('span', { class: 'date-chip num' }, h('span', {}, shortWeekday(date)), h('b', {}, dayNumber.format(date))),
@@ -681,19 +690,21 @@ function dueRow({ date, title, meta, campus, href, open }) {
       h('span', { class: 'line small muted' }, meta.join(' · '), campus && ' ', campus && campusChip(campus))),
     h('span', { class: `rel${soon ? ' hot' : ''}` }, capitalize(relative(date))),
   ];
-  return h('li', {}, href ? h('a', { class: 'course', href }, content) : h('button', { type: 'button', class: 'course', onclick: open }, content));
+  return h('li', { class: foot && 'footed' }, href ? h('a', { class: 'course', href }, content) : h('button', { type: 'button', class: 'course', onclick: open }, content), foot);
 }
 
 /** Le prochain examen (sous 14 jours) et les rendus, dans l'ordre des dates. */
 function dueSection(data, courses, now) {
-  const exam = courses?.find((c) => c.type === 'Examen' && c.start - now <= 14 * DAY);
+  const exam = courses?.find((c) => c.exam && c.start - now <= 14 * DAY);
   const rows = [
     exam && { date: exam.start, row: dueRow({ date: exam.start, title: exam.name, meta: ['Examen', time(exam.start)], campus: exam.campus, open: () => showCourse(exam) }) },
     ...(data.deadlines ?? []).slice(0, 3).map((p) => ({ date: p.date, row: dueRow({ date: p.date, title: p.name, meta: [p.practical ? 'TP' : p.type, deadline(p.date)], href: `#projet/${p.id}` }) })),
   ].filter(Boolean).sort((a, b) => a.date - b.date);
   return section('Échéances',
     !data.deadlines && !exam ? unavailable() : rows.length ? h('ul', { class: 'rows dues' }, rows.map((r) => r.row)) : empty('Rien à rendre pour le moment.'),
-    data.deadlines && h('a', { href: '#projets', class: 'small' }, 'Tous les projets'));
+    h('div', { class: 'toolbar' },
+      data.deadlines && h('a', { href: '#projets', class: 'small' }, 'Tous les projets'),
+      exam && h('a', { href: '#examens', class: 'small' }, 'Tous les examens')));
 }
 
 /**
@@ -711,7 +722,7 @@ function nextDaysSection(courses, deadlines, now) {
   for (const c of courses) {
     const e = entry(isoFormat.format(c.start));
     e.count++;
-    e.exam ||= c.type === 'Examen';
+    e.exam ||= c.exam;
   }
   for (const p of deadlines ?? []) entry(isoFormat.format(p.date)).due = true;
   // Midi : ajouter des jours entiers reste dans le bon jour au changement d'heure.
@@ -748,7 +759,7 @@ function daySummary(data, courses, todays, now) {
     else if (left < todays.length) parts.push(`Encore ${left} cours aujourd'hui`);
     else parts.push(`${left} cours aujourd'hui${todays[0].start > now ? `, le premier à ${time(todays[0].start)}` : ''}`);
   }
-  const exam = courses?.find((c) => c.type === 'Examen' && c.start - now <= 7 * DAY);
+  const exam = courses?.find((c) => c.exam && c.start - now <= 7 * DAY);
   if (exam) parts.push(`examen ${relative(exam.start)}`);
   const due = (data.deadlines ?? []).filter((p) => p.date - now <= 7 * DAY);
   if (due.length === 1) parts.push(`rendu ${relative(due[0].date)}`);
@@ -879,7 +890,7 @@ function agendaExport() {
   zone.append(
     h('h2', {}, 'Dans ton calendrier'),
     h('p', { class: 'muted small body-text' }, 'Les 12 prochaines semaines, à importer dans Google Agenda ou le calendrier de ton téléphone. C\'est une copie : réimporte-la si ton agenda change.'),
-    h('p', { class: 'muted small body-text' }, 'Pour un calendrier qui se met à jour tout seul : la commande /panel sur Discord, bouton « Mon lien d\'abonnement ».'),
+    h('p', { class: 'muted small body-text' }, 'Pour un calendrier qui se met à jour tout seul, avec tes rendus en plus : la commande /panel sur Discord, bouton « Mon lien d\'abonnement ».'),
     h('div', { class: 'toolbar' }, button));
   return zone;
 }
@@ -1000,11 +1011,11 @@ function weekGrid(data, days) {
   const block = ({ course: c, lane, lanes }) => withVars(
     h('button', {
       type: 'button',
-      class: `event${c.campus ? ` c-${c.campus.key}` : ''}${c.type === 'Examen' ? ' exam' : ''}${c.place === 'Distanciel' ? ' remote' : ''}`,
+      class: `event${c.campus ? ` c-${c.campus.key}` : ''}${c.exam ? ' exam' : ''}${c.place === 'Distanciel' ? ' remote' : ''}`,
       title: [c.name, c.place, c.teacher].filter(Boolean).join(', '),
       onclick: () => showCourse(c),
     },
-    c.type === 'Examen' && h('span', { class: 'exam-tag' }, 'Examen'),
+    c.exam && h('span', { class: 'exam-tag' }, 'Examen'),
     h('span', { class: 'name' }, c.name),
     h('span', { class: 'meta hours' }, `${time(c.start)} à ${time(c.end)}`),
     whereLine(c)),
@@ -1127,6 +1138,45 @@ function examGoal(subject) {
   return section('Quelle note me faut-il ?',
     h('div', { class: 'goal-fields' }, h('div', {}, h('label', { for: 'moyenne-visee' }, 'Moyenne visée'), goal), share.field),
     result, share.hint);
+}
+
+// --- Examens ---
+
+/** Ce qui manque à un examen pour 10 de moyenne, et les supports pour le préparer. */
+function examFoot(exam, subject, hasSupports, percent) {
+  const advice = subject && awaitsExam(subject) && `Objectif 10 de moyenne. ${examAdvice(subject.ccAverage, 10, percent)}`;
+  if (!advice && !hasSupports) return null;
+  return h('div', { class: 'due-foot' },
+    advice && h('p', { class: 'small' }, advice),
+    hasSupports && h('button', { type: 'button', 'aria-label': `Voir les supports de ${exam.name}`, onclick: () => openSupports(exam.rcId) }, 'Voir les supports'));
+}
+
+async function examsView() {
+  // Seules les dates sont indispensables : notes et supports manquent en silence s'ils sont en panne.
+  const optional = (promise, fallback) => promise.catch((e) => {
+    if (e.status === 401) throw e;
+    return fallback;
+  });
+  const [exams, semesters, sources] = await Promise.all([load('/api/examens'), optional(load('/api/notes'), []), optional(load('/api/documents'), [])]);
+  if (!exams.length) return empty('Aucun examen annoncé dans les 12 prochaines semaines.');
+
+  const subjects = semesters.flatMap((semester) => semester.subjects);
+  const rows = exams.map((exam) => ({ exam, subject: (exam.rcId && subjects.find((subject) => subject.rcId === exam.rcId)) || null }));
+  const advised = rows.some(({ subject }) => subject && awaitsExam(subject));
+  const share = advised ? await optional(estimateExamShare(), null) : null;
+  const percent = share?.percent ?? DEFAULT_EXAM_SHARE;
+  return [
+    h('p', { class: 'muted' }, `${plural(exams.length, 'examen')} d'ici 12 semaines, le prochain ${relative(exams[0].start)}.`),
+    h('ul', { class: 'rows dues' }, rows.map(({ exam, subject }) => dueRow({
+      date: exam.start,
+      title: exam.name,
+      meta: [shortFormat.format(exam.start), `${time(exam.start)} à ${time(exam.end)}`, exam.place ? room(exam) : 'salle à venir'].filter(Boolean),
+      campus: exam.campus,
+      open: () => showCourse(exam, subject),
+      foot: examFoot(exam, subject, sources.some((source) => source.id === exam.rcId), percent),
+    }))),
+    advised && h('p', { class: 'muted small body-text' }, `Les notes à viser supposent que l'examen compte pour ${percent} % de la moyenne, ${share ? `d'après ${share.count > 1 ? `${share.count} matières déjà notées` : 'une matière déjà notée'}` : 'une hypothèse à vérifier'}. Ouvre un examen pour changer cette part ou ton objectif.`),
+  ];
 }
 
 /** Moyenne pondérée par les ECTS, ou simple s'ils manquent : le même calcul que generalAverage, côté serveur. */
@@ -2238,9 +2288,9 @@ function relativePast(date) {
 
 // --- Aller à… (Ctrl K) ---
 
-const PALETTE_PAGES = ['accueil', 'agenda', 'notes', 'projets', 'absences', 'documents', 'actualites', 'evenements', 'annuaire', 'profil'];
+const PALETTE_PAGES = ['accueil', 'agenda', 'notes', 'projets', 'examens', 'absences', 'documents', 'actualites', 'evenements', 'annuaire', 'profil'];
 // Combien de résultats par famille : un même cours revient chaque semaine.
-const PALETTE_LIMITS = { Pages: 10, Cours: 5, Rendus: 3, Notes: 4, Documents: 5, Événements: 3, Actualités: 3 };
+const PALETTE_LIMITS = { Pages: PALETTE_PAGES.length, Cours: 5, Rendus: 3, Notes: 4, Documents: 5, Événements: 3, Actualités: 3 };
 const PALETTE_ORDER = Object.keys(PALETTE_LIMITS);
 const goTo = (hash) => () => { location.hash = hash; };
 

@@ -1095,6 +1095,64 @@ test('notes : « Quelle note me faut-il ? », part de l\'examen estimée sur les
     }
 });
 
+test('examens : dates, note à viser, supports ; une panne des notes ne cache pas les dates', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    const { getCurrentYear } = dist('utils/schoolYear.js');
+    const year = Number(getCurrentYear());
+    const exam = (id, startIn, name, rcId) => ({ ...course(id, startIn, name), type: 'Examen', discipline: { rc_id: rcId } });
+    const row = (name, rcId, marks) => ({ course: `T1 - ${name}`, trimester_name: 'Semestre 1', rc_id: rcId, ...marks });
+    let grades = () => json(200, { result: [
+        row('Anglais', 41, { ccaverage: 8, grades: [8] }),
+        row('Algo', 42, { ccaverage: 10, exam: 15, average: 13, grades: [10] }), // part de l'examen : 60 %
+    ] });
+    mygesMock([
+        ['/me/years', () => json(200, { result: [year] })],
+        ['/agenda', () => json(200, { result: [{ ...exam(3, 24 * 60, 'T1 - Droit', 43), rooms: [] }, course(1, 5, 'T1 - Web'), exam(2, 48, 'T1 - Anglais', 41)] })],
+        ['/grades', () => grades()],
+        ['/courses', () => json(200, { result: [{ rc_id: 41, name: 'T1 - Anglais', trimester: 'Semestre 1', has_documents: true }] })],
+    ]);
+    const page = browser();
+    await page.settle();
+    await page.signIn('examens', 'bon');
+    await page.go('examens');
+    const rows = () => page.root.all((e) => e.tag === 'ul' && e.className === 'rows dues')[0].kids;
+    assert.match(page.text(), /2 examens d'ici 12 semaines, le prochain dans 2 jours\./);
+    assert.strictEqual(rows().length, 2, 'les cours ordinaires n\'y sont pas');
+    assert.match(rows()[0].textContent, /Anglais\s+\d{1,2} \S+ · \d{2}:\d{2} à \d{2}:\d{2} · Salle 12.*Objectif 10 de moyenne\. Il te faut au moins 11,34 \/ 20/s);
+    assert.match(rows()[1].textContent, /Droit.*salle à venir/s);
+    assert.doesNotMatch(rows()[1].textContent, /Objectif|supports/, 'ni note, ni support : rien à en dire');
+    assert.match(page.text(), /compte pour 60 % de la moyenne, d'après une matière déjà notée/);
+
+    // Le détail permet de changer l'objectif, comme depuis Notes.
+    await rows()[0].all((e) => e.tag === 'button' && e.className === 'course')[0].click();
+    assert.match(page.root.querySelector('dialog').textContent, /Quelle note me faut-il/);
+    await page.root.querySelector('dialog').close();
+
+    await page.button('Voir les supports').click();
+    assert.strictEqual(page.context.location.hash, '#documents');
+    await page.go('documents');
+    assert.ok(page.folder('Anglais').getAttribute('aria-current'), 'le dossier de la matière est ouvert');
+
+    grades = () => json(404, {});
+    const other = browser();
+    await other.settle();
+    await other.signIn('examens-panne', 'bon');
+    await other.go('examens');
+    assert.match(other.text(), /2 examens/);
+    assert.doesNotMatch(other.text(), /Objectif/);
+});
+
+test('examens : aucun annoncé, la page le dit', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock([['/agenda', () => json(200, { result: [course(1, 5, 'T1 - Web')] })]]);
+    const page = browser();
+    await page.settle();
+    await page.signIn('sans-examen', 'bon');
+    await page.go('examens');
+    assert.match(page.text(), /Aucun examen annoncé dans les 12 prochaines semaines/);
+});
+
 test('notes : simulateur de la moyenne générale, au même calcul que le serveur', async (t) => {
     t.mock.method(console, 'log', () => {});
     const { getCurrentYear } = dist('utils/schoolYear.js');
@@ -1386,7 +1444,7 @@ test('aller à : Ctrl K, filtre sans accents, flèches, Entrée', async (t) => {
     let prevented = false;
     page.windowListeners.keydown({ key: 'k', ctrlKey: true, target: {}, preventDefault() { prevented = true; } });
     assert.ok(prevented && dialog(), 'Ctrl K ouvre la fenêtre');
-    assert.strictEqual(options().length, 10, 'sans saisie : les dix pages');
+    assert.strictEqual(options().length, 11, 'sans saisie : toutes les pages');
     const input = page.root.all((e) => e.attrs.role === 'combobox')[0];
     assert.ok(input.focused, 'le champ a le focus');
 
@@ -1591,7 +1649,7 @@ test('navigation : une icône par entrée, trois groupes, déconnexion en bas du
     await page.signIn('nav', 'bon');
     const nav = page.root.all((e) => e.tag === 'nav')[0];
     const links = nav.all((e) => e.tag === 'a');
-    assert.strictEqual(links.length, 9);
+    assert.strictEqual(links.length, 10);
     assert.ok(links.every((a) => a.all((e) => e.tag === 'svg' && e.attrs['aria-hidden'] === 'true').length === 1), 'une icône décorative par lien');
     assert.deepStrictEqual(nav.all((e) => e.className === 'group').map((e) => e.textContent), ['Principal', 'Suivi', 'École']);
     const logout = nav.all((e) => e.tag === 'button' && e.className === 'logout')[0];

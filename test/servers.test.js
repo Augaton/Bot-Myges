@@ -33,6 +33,7 @@ test('rapport : serveurs triés par taille, configuration de chacun, compteurs, 
     const field = (name) => embed.fields.find((f) => f.name === name).value;
     assert.strictEqual(field('Membres en tout'), '128');
     assert.strictEqual(field('Configurations sans serveur'), '2 (serveurs quittés)');
+    assert.strictEqual(field('Format de MyGES depuis le démarrage'), 'Rien de lu pour le moment.');
     assert.strictEqual(data.guilds.petit, undefined, 'lecture seule : aucune configuration créée');
 });
 

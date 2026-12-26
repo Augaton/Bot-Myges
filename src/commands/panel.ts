@@ -48,9 +48,9 @@ async function feedReply(userId: string, action: FeedAction): Promise<string | I
                 `${link}\n\nColle ce lien dans ton calendrier :\n` +
                 '• **Google Agenda** (sur ordinateur) : Autres agendas → **+** → À partir de l\'URL.\n' +
                 '• **iPhone** : Réglages → Calendrier → Comptes → Ajouter un compte → Autre → Calendrier avec abonnement.\n\n' +
-                'Les 12 prochaines semaines, préparées toutes les 30 minutes. Google Agenda les relit à son rythme, souvent quelques heures.',
+                'Les 12 prochaines semaines de cours et tes rendus, mis à jour toutes les 30 minutes. Google Agenda les relit à son rythme, souvent quelques heures.',
             )
-            .addFields({ name: '🔒 Garde-le pour toi', value: 'Ce lien donne accès à ton agenda. « Nouveau lien » le remplace, « Supprimer » le coupe.' })],
+            .addFields({ name: '🔒 Garde-le pour toi', value: 'Ce lien donne accès à ton agenda et à tes rendus. « Nouveau lien » le remplace, « Supprimer » le coupe.' })],
         components: [new ActionRowBuilder<ButtonBuilder>().addComponents(
             feedButton('nouveau', '🔄 Nouveau lien', ButtonStyle.Secondary),
             feedButton('supprimer', '🗑️ Supprimer l\'abonnement', ButtonStyle.Danger),
@@ -113,7 +113,7 @@ const command: Command = {
                       `Adresse du panel : ${url}`
                     : `**[Ouvrir le panel](${url})**\n${url}\n\n` +
                       'Connecte-toi avec ton identifiant MyGES : ton mot de passe sert une seule fois à vérifier ton compte et n\'est jamais enregistré.') +
-                '\n\n📅 **Abonnement calendrier** : un lien à coller dans Google Agenda ou ton iPhone, ton agenda s\'y met à jour tout seul.'
+                '\n\n📅 **Abonnement calendrier** : un lien à coller dans Google Agenda ou ton iPhone, ton agenda et tes rendus s\'y mettent à jour tout seuls.'
             )
             .setColor(0x5865f2)
             .setFooter({ text: 'Service non officiel, sans lien avec MyGES ni le Réseau GES.' });
