@@ -12,7 +12,7 @@ import { noSessionReply } from '../utils/replies';
 const command: Command = {
     data: new SlashCommandBuilder()
         .setName('alertes')
-        .setDescription('Gérer tes alertes en MP : notes, absences, rendus, agenda, supports, événements, matin'),
+        .setDescription('Gérer tes alertes en MP : notes, absences, rendus, agenda, supports, vie de l\'école, matin'),
 
     execute: async (interaction: CommandInteraction) => {
         const userId = interaction.user.id;
@@ -61,9 +61,9 @@ const command: Command = {
                             : '❌ Désactivés',
                     },
                     {
-                        name: '🎉 Événements de l\'école',
+                        name: '🎉 Événements et actualités de l\'école',
                         value: alerts.events
-                            ? '✅ Activés : un MP le soir si un événement est publié, et un rappel avant la fin des inscriptions (vérifié une fois par jour, après 18 h).'
+                            ? '✅ Activés : un MP le soir si un événement ou une actualité est publié, et un rappel avant la fin des inscriptions (vérifié une fois par jour, après 18 h).'
                             : '❌ Désactivés',
                     },
                     {
@@ -71,6 +71,12 @@ const command: Command = {
                         value: alerts.digest
                             ? '✅ Activé : chaque matin vers 7 h, un MP avec tes cours du jour.'
                             : '❌ Désactivé',
+                    },
+                    {
+                        name: '🌙 Silence la nuit',
+                        value: alerts.quiet
+                            ? '✅ Activé : de 22 h à 7 h, seuls les rappels de rendus partent. Le reste attend le matin.'
+                            : '❌ Désactivé : une note publiée à 3 h du matin t\'est annoncée dans l\'heure.',
                     },
                 )
                 .setFooter({ text: 'Rien reçu ? Vérifie que tu acceptes les MP des membres du serveur.' });
@@ -89,7 +95,8 @@ const command: Command = {
             // Cinq boutons par rangée au plus : les suivants passent sur la seconde.
             const more = new ActionRowBuilder<ButtonBuilder>().addComponents(
                 toggle('alert_documents', alerts.documents, '📚', 'les supports'),
-                toggle('alert_events', alerts.events, '🎉', 'les événements'),
+                toggle('alert_events', alerts.events, '🎉', 'l\'école'),
+                toggle('alert_quiet', alerts.quiet, '🌙', 'le silence la nuit'),
                 new ButtonBuilder().setCustomId('alert_test').setLabel('📨 Tester les MP').setStyle(ButtonStyle.Primary),
             );
             return { embeds: [embed], components: [toggles, more] };
@@ -171,11 +178,15 @@ const command: Command = {
                     if (!alerts.events) {
                         delete alerts.eventsSnapshot;
                         delete alerts.eventsCheckedOn;
+                        delete alerts.newsSnapshot;
+                        delete alerts.newsCheckedOn;
                     }
+                } else if (i.customId === 'alert_quiet') {
+                    alerts.quiet = !alerts.quiet;
                 }
                 saveData(data);
                 const state = (on: boolean) => (on ? 'on' : 'off');
-                log('ALERTES', `${userId} : notes ${state(alerts.grades)}, absences ${state(alerts.absences)}, rappels ${state(alerts.reminders)}, agenda ${state(alerts.agenda)}, supports ${state(alerts.documents)}, événements ${state(alerts.events)}, matin ${state(alerts.digest)}`);
+                log('ALERTES', `${userId} : notes ${state(alerts.grades)}, absences ${state(alerts.absences)}, rappels ${state(alerts.reminders)}, agenda ${state(alerts.agenda)}, supports ${state(alerts.documents)}, événements ${state(alerts.events)}, matin ${state(alerts.digest)}, silence la nuit ${state(alerts.quiet)}`);
                 await i.update(view());
             } catch (e) {
                 logError('ALERTES', 'Mise à jour du panneau impossible :', e);

@@ -31,6 +31,9 @@ export interface GuildConfig {
     // Tableau de bord à boutons publié par /config (voir core/hub) : son salon et son message.
     hubChannelId?: string;
     hubMessageId?: string;
+    // Annonces de projets en pause faute de compte de référence : « lost », il s'est déconnecté
+    // et reste à le dire dans le salon ; « told », c'est dit. Absent quand tout va bien.
+    referenceIssue?: 'lost' | 'told';
 }
 
 /** Alertes personnelles envoyées en MP (voir tasks/personalAlerts). */
@@ -41,7 +44,8 @@ export interface UserAlerts {
     agenda: boolean; // MP si un cours à venir est annulé, déplacé, ajouté ou change de salle
     digest: boolean; // MP chaque matin avec les cours du jour
     documents: boolean; // MP le soir si un support de cours a été déposé
-    events: boolean; // MP le soir : événement publié, inscriptions bientôt closes
+    events: boolean; // MP le soir : événement ou actualité publiés, inscriptions bientôt closes
+    quiet: boolean; // de 22 h à 7 h, seuls les rappels de rendus partent
     gradesYear?: string; // année scolaire des notes mémorisées
     gradeIdFormat?: number; // format des identifiants de notes (voir tasks/personalAlerts)
     // Empreintes (HMAC) des notes déjà signalées : aucune note n'est stockée en clair.
@@ -62,6 +66,8 @@ export interface UserAlerts {
     // Événements déjà vus et rappels d'inscription déjà envoyés, jusqu'à leur date. Chiffrés aussi.
     eventsSnapshot?: EncryptedData;
     eventsCheckedOn?: string; // jour (AAAA-MM-JJ) de leur dernière lecture
+    newsSnapshot?: EncryptedData; // actualités déjà vues
+    newsCheckedOn?: string; // jour (AAAA-MM-JJ) de leur dernière lecture
     // Vrai depuis qu'un MP n'a pu être remis (MP fermés, plus de serveur en commun) :
     // MyGes n'est plus relu qu'une fois par jour. Un MP remis le remet à faux.
     dmClosed?: boolean;
@@ -176,13 +182,14 @@ export function loadData(): SavedData {
  * par défaut). L'objet fait partie de `data` : le modifier puis saveData suffit.
  */
 export function getUserAlerts(data: SavedData, userId: string): UserAlerts {
-    const alerts = (data.alerts[userId] ??= { grades: true, absences: true, reminders: true, agenda: true, digest: false, documents: true, events: true });
+    const alerts = (data.alerts[userId] ??= { grades: true, absences: true, reminders: true, agenda: true, digest: false, documents: true, events: true, quiet: false });
     // Préférences apparues après coup : valeurs par défaut pour les comptes existants.
     alerts.absences ??= true;
     alerts.agenda ??= true;
     alerts.digest ??= false; // programme du matin : uniquement sur demande
     alerts.documents ??= true;
     alerts.events ??= true;
+    alerts.quiet ??= false; // silence la nuit : uniquement sur demande
     return alerts;
 }
 
@@ -198,6 +205,8 @@ export function eraseUser(data: SavedData, userId: string): number {
     for (const cfg of Object.values(data.guilds)) {
         if (cfg.referenceUserId === userId) {
             delete cfg.referenceUserId;
+            // Sans un mot, le serveur croirait ses annonces de projets toujours actives.
+            if (cfg.announcementChannelId) cfg.referenceIssue ??= 'lost';
             removedRefs++;
         }
     }
@@ -205,7 +214,7 @@ export function eraseUser(data: SavedData, userId: string): number {
 }
 
 /**
- * Oublie ce que les alertes ont déjà vu (notes, rappels, agenda, supports, événements) en gardant les
+ * Oublie ce que les alertes ont déjà vu (notes, rappels, agenda, supports, événements, actualités) en gardant les
  * préférences : au passage suivant, tout est réamorcé sans MP.
  */
 export function resetAlertHistory(alerts: UserAlerts) {
@@ -222,6 +231,8 @@ export function resetAlertHistory(alerts: UserAlerts) {
     delete alerts.documentsCheckedOn;
     delete alerts.eventsSnapshot;
     delete alerts.eventsCheckedOn;
+    delete alerts.newsSnapshot;
+    delete alerts.newsCheckedOn;
 }
 
 /**
@@ -284,6 +295,13 @@ export function tightenPermissions(files: string[]) {
 /** L'utilisateur a des identifiants enregistrés (qu'il ait une session ouverte ou non). */
 export function hasAccount(userId: string): boolean {
     return !!loadData().users[userId];
+}
+
+/** « refused » : le compte existe, mais MyGes refuse son mot de passe. Il ne lit donc plus rien. */
+export function accountState(userId: string): 'ok' | 'refused' | 'absent' {
+    const creds = loadData().users[userId];
+    if (!creds) return 'absent';
+    return creds.refusedAt ? 'refused' : 'ok';
 }
 
 export function sessionCount(): number {

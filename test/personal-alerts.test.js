@@ -480,6 +480,7 @@ test('événements : premier passage silencieux, annonce le soir, puis rappel av
     globalThis.fetch = async (url) => {
         const u = String(url);
         if (u.includes('oauth')) return login();
+        if (u.includes('/me/news')) return new Response(null, { status: 204 });
         if (!u.endsWith('/me/events')) throw new Error(`fetch inattendu : ${u}`);
         reads++;
         return json(200, { result: list });
@@ -518,4 +519,110 @@ test('événements : premier passage silencieux, annonce le soir, puis rappel av
     assert.match(box.embed(1).description, /Ancien forum/);
     assert.doesNotMatch(box.embed(1).description, /Hackathon/);
     assert.doesNotMatch(JSON.stringify(store.loadData().alerts.e1), /forum|Hackathon/i, 'rien en clair');
+});
+
+test('actualités : premier passage silencieux, annonce le soir, une ancienne qui remonte n\'est pas nouvelle', async (t) => {
+    const box = solo(t, 'n1', { events: true }, '2026-11-16T12:00:00Z');
+    const item = (id, title, day, extra = {}) => ({ ne_id: id, title, html: `<p>Texte de ${title}</p>`, date: Date.parse(`${day}T09:00:00Z`), ...extra });
+    let list = [];
+    let reads = 0;
+    globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('oauth')) return login();
+        if (u.includes('/me/events')) return new Response(null, { status: 204 });
+        if (!u.includes('/me/news')) throw new Error(`fetch inattendu : ${u}`);
+        reads++;
+        return json(200, { result: { content: list } });
+    };
+
+    await box.at('2026-11-16T16:30:00Z');
+    assert.strictEqual(reads, 0, 'rien avant 18 h');
+    // Liste vide : rien n'est mémorisé, sinon les anciennes seraient annoncées demain.
+    await box.at('2026-11-16T17:05:00Z');
+    list = [item(2, 'Rentrée', '2026-11-10'), item(1, 'Bourses', '2026-11-02')];
+    await box.at('2026-11-17T17:05:00Z');
+    await box.at('2026-11-17T20:00:00Z');
+    assert.strictEqual(reads, 2, 'une lecture par jour');
+    assert.strictEqual(box.sent.length, 0, 'déjà en ligne : mémorisées sans MP');
+
+    // Une nouvelle, une sans identifiant ni date, et une vieille remontée après le retrait d'une autre.
+    list = [item(3, 'Portes *ouvertes*', '2026-11-18'), { title: 'Sans rien', content: 'Autre champ' }, item(1, 'Bourses', '2026-11-02'), item(0, 'Très ancienne', '2026-09-02')];
+    box.failure = new Error('ECONNRESET');
+    await box.at('2026-11-18T17:05:00Z');
+    box.failure = null;
+    await box.at('2026-11-18T17:20:00Z');
+    assert.strictEqual(box.sent.length, 1, 'panne de Discord : reparti au passage suivant');
+    assert.strictEqual(box.embed(0).title, '📰 2 actualités de l\'école');
+    assert.match(box.embed(0).description, /^\*\*Portes \\\*ouvertes\\\*\*\*\nTexte de Portes \\\*ouvertes\\\*\n\n\*\*Sans rien\*\*\nAutre champ$/);
+
+    // Retirée puis remise en ligne : elle reste connue.
+    list = [item(2, 'Rentrée', '2026-11-18')];
+    await box.at('2026-11-19T17:05:00Z');
+    assert.strictEqual(box.sent.length, 1);
+    assert.doesNotMatch(JSON.stringify(store.loadData().alerts.n1), /Rentrée|Portes|Bourses/, 'rien en clair');
+});
+
+test('note : le MP donne la moyenne de la matière et la moyenne générale, sans demande de plus', async (t) => {
+    const box = solo(t, 'm1', { grades: true }, '2026-11-16T12:00:00Z');
+    const subject = (course, grades, fields = {}) => ({ course, trimester_name: 'Semestre 1', ects: 2, grades, ...fields });
+    let list = [subject('T1 - Anglais', [15], { ccaverage: 15 }), subject('Réseaux', [], { ects: 6 }), { ...subject('Ancien', [], { average: 2 }), trimester_name: 'Semestre 0' }];
+    let reads = 0;
+    globalThis.fetch = async (url) => {
+        const u = String(url);
+        if (u.includes('oauth')) return login();
+        if (u.includes('/me/years')) return json(200, { result: [2026] });
+        if (!u.endsWith('/grades')) throw new Error(`fetch inattendu : ${u}`);
+        reads++;
+        return json(200, { result: list });
+    };
+    const fields = (i) => Object.fromEntries(box.embed(i).fields.map((f) => [f.name.replace(/^\P{L}+| · .*$/gu, ''), f.value]));
+    await box.at('2026-11-16T12:00:00Z');
+    assert.strictEqual(box.sent.length, 0);
+
+    // Deux notes en contrôle continu : tout est provisoire. Réseaux, une seule note : sa moyenne la répéterait.
+    list = [subject('T1 - Anglais', [15, 10], { ccaverage: 12.5 }), subject('Réseaux', [18], { ects: 6, ccaverage: 18 }), list[2]];
+    await box.at('2026-11-16T13:05:00Z');
+    assert.strictEqual(reads, 2);
+    assert.match(fields(0).Anglais, /10\*\*\/20\nMoyenne provisoire de la matière : \*\*12,5\*\*\/20 \(contrôle continu\)$/);
+    assert.doesNotMatch(fields(0)['Réseaux'], /Moyenne/);
+    // (12,5 × 2 + 18 × 6) / 8 = 16,63 : l'autre semestre n'y entre pas.
+    assert.match(box.embed(0).description, /^📊 Moyenne générale · Semestre 1 : \*\*16,63?\*\*\/20 \(provisoire\)$/);
+
+    // La moyenne définitive tombe : elle est déjà la nouvelle, pas la peine de la redire.
+    list = [subject('T1 - Anglais', [15, 10], { ccaverage: 12.5, average: 13 }), list[1], list[2]];
+    await box.at('2026-11-16T14:10:00Z');
+    assert.strictEqual(fields(1).Anglais, '• Moyenne de la matière : **13**/20');
+});
+
+test('silence la nuit : en option, rien n\'est lu de 22 h à 7 h, sauf les rappels de rendus', async (t) => {
+    assert.strictEqual(store.getUserAlerts({ alerts: {} }, 'neuf').quiet, false, 'désactivé par défaut');
+    const box = solo(t, 'q1', { grades: true, agenda: true, reminders: true, quiet: true }, '2026-11-16T12:00:00Z');
+    let grades = [{ course: 'Anglais', trimester_name: 'S1', grades: [15] }];
+    const due = Date.parse('2026-11-17T04:00:00Z'); // 5 h du matin à Paris
+    const asked = [];
+    globalThis.fetch = async (url) => {
+        const u = String(url);
+        asked.push(u);
+        if (u.includes('oauth')) return login();
+        if (u.includes('/me/years')) return json(200, { result: [2026] });
+        if (u.endsWith('/grades')) return json(200, { result: grades });
+        if (u.endsWith('/projects')) return json(200, { result: [{ project_id: 1, name: 'Site', course_name: 'Web', steps: [{ psp_id: 1, psp_limit_date: due, psp_type: 'Rendu' }] }] });
+        if (u.endsWith('/me')) return json(200, { result: { uid: 7 } });
+        return new Response(null, { status: 204 });
+    };
+    const titles = () => box.sent.map((p) => p.embeds[0].data.title);
+
+    await box.at('2026-11-16T20:00:00Z'); // 21 h : tout est lu, la nuit n'a pas commencé
+    assert.deepStrictEqual(titles(), ['📅 Rendu demain']);
+    grades = [{ ...grades[0], grades: [15, 17] }];
+    asked.length = 0;
+    await box.at('2026-11-16T21:30:00Z');
+    await box.at('2026-11-17T02:15:00Z'); // 3 h 15 : moins de deux heures avant le rendu
+    assert.ok(!asked.some((u) => /grades|agenda/.test(u)), asked.join(' '));
+    assert.strictEqual(box.sent.length, 2, 'le rappel part, la note attend');
+    assert.match(titles()[1], /Rendu/);
+
+    await box.at('2026-11-17T06:05:00Z'); // 7 h 05
+    assert.strictEqual(titles()[2], '📝 Nouvelle note !');
+    assert.strictEqual(box.sent.length, 3);
 });

@@ -595,6 +595,8 @@ td.end, th.end { text-align: right; white-space: nowrap; }
 .explorer .files { display: grid; }
 .pane-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
 .pane-head h2 { font-size: var(--fs-lg); }
+.bundle { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.bundle p { min-width: 0; overflow-wrap: anywhere; }
 
 .new { flex: none; margin-left: 8px; padding: 0 6px; border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; vertical-align: 1px; }
 

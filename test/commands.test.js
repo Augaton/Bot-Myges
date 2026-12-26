@@ -243,7 +243,7 @@ test('/alertes : un bouton par alerte, et chacune oublie ce qu\'elle a vu quand 
     const data = store.loadData();
     data.users['u-alertes'] = { user: encrypt('p.nom'), pass: encrypt('secret') };
     const alerts = store.getUserAlerts(data, 'u-alertes');
-    Object.assign(alerts, { eventsSnapshot: encrypt('{}'), eventsCheckedOn: '2026-11-16', documentsSnapshot: encrypt('{}') });
+    Object.assign(alerts, { eventsSnapshot: encrypt('{}'), eventsCheckedOn: '2026-11-16', newsSnapshot: encrypt('[]'), newsCheckedOn: '2026-11-16', documentsSnapshot: encrypt('{}') });
 
     const collector = Object.assign(new EventEmitter(), { resetTimer: () => {}, stop: () => {} });
     const views = [];
@@ -252,8 +252,8 @@ test('/alertes : un bouton par alerte, et chacune oublie ce qu\'elle a vu quand 
         editReply: async (view) => { views.push(view); return { createMessageComponentCollector: () => collector }; },
     });
     const rows = views[0].components.map((row) => row.toJSON().components.map((b) => b.custom_id));
-    assert.deepStrictEqual(rows, [['alert_grades', 'alert_absences', 'alert_reminders', 'alert_agenda', 'alert_digest'], ['alert_documents', 'alert_events', 'alert_test']]);
-    const state = (view) => view.embeds[0].toJSON().fields.find((f) => /Événements/.test(f.name)).value;
+    assert.deepStrictEqual(rows, [['alert_grades', 'alert_absences', 'alert_reminders', 'alert_agenda', 'alert_digest'], ['alert_documents', 'alert_events', 'alert_quiet', 'alert_test']]);
+    const state = (view, name = /Événements/) => view.embeds[0].toJSON().fields.find((f) => name.test(f.name)).value;
     assert.match(state(views[0]), /^✅/, 'activée par défaut');
 
     const press = (customId) => new Promise((resolve) => {
@@ -262,7 +262,12 @@ test('/alertes : un bouton par alerte, et chacune oublie ce qu\'elle a vu quand 
     assert.match(state(await press('alert_events')), /^❌/);
     assert.strictEqual(alerts.events, false);
     assert.ok(!alerts.eventsSnapshot && !alerts.eventsCheckedOn, 'réactivée, elle repartira en silence');
+    assert.ok(!alerts.newsSnapshot && !alerts.newsCheckedOn, 'les actualités aussi');
     assert.ok(alerts.documentsSnapshot, 'les autres alertes ne bougent pas');
     assert.match(state(await press('alert_events')), /^✅/);
+
+    assert.match(state(views[0], /Silence/), /^❌/, 'le silence la nuit se demande');
+    assert.match(state(await press('alert_quiet'), /Silence/), /^✅.*rappels de rendus/);
+    assert.strictEqual(alerts.quiet, true);
     collector.emit('end');
 });

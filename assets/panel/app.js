@@ -269,6 +269,7 @@ function showLogin(message = '', failed = false) {
   document.title = 'Connexion | Panel étudiant';
   aliveUntil = 0;
   clearCache();
+  bundle?.stop.abort(); // rien ne se télécharge plus pour un compte déconnecté
   setSchoolYear('');
   // Deux places pour un message : sous le champ si c'est la saisie, au-dessus du formulaire
   // sinon. Vides, elles ne prennent pas de place.
@@ -2284,6 +2285,158 @@ function openViewer(items, index, opener) {
   return dialog;
 }
 
+// --- Un dossier entier en ZIP ---
+// Assemblé dans le navigateur : le serveur ne garde rien, et n'envoie qu'un fichier à la fois.
+
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+  for (let bit = 0; bit < 8; bit++) n = n & 1 ? (n >>> 1) ^ 0xedb88320 : n >>> 1;
+  return n;
+});
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+/** Nom accepté partout, sans chemin ; un doublon devient « cours (2).pdf ». `used` retient ceux déjà pris. */
+function safeName(fileName, used = new Set()) {
+  const clean = fileName.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/[. ]+$/, '') || 'fichier';
+  const dot = clean.lastIndexOf('.');
+  const [stem, extension] = dot > 0 ? [clean.slice(0, dot), clean.slice(dot)] : [clean, ''];
+  let name = clean;
+  // Windows et macOS ne distinguent pas les majuscules.
+  for (let n = 2; used.has(name.toLowerCase()); n++) name = `${stem} (${n})${extension}`;
+  used.add(name.toLowerCase());
+  return name;
+}
+
+/** Champs [taille en octets, valeur] mis bout à bout, comme les en-têtes d'un ZIP. */
+function record(fields) {
+  const view = new DataView(new ArrayBuffer(fields.reduce((sum, [size]) => sum + size, 0)));
+  let at = 0;
+  for (const [size, value] of fields) {
+    if (size === 2) view.setUint16(at, value, true);
+    else view.setUint32(at, value, true);
+    at += size;
+  }
+  return view.buffer;
+}
+
+/** ZIP sans compression : PDF, images et présentations sont déjà compressés. */
+function zipBlob(entries) {
+  const parts = [];
+  const directory = [];
+  let offset = 0;
+  let directorySize = 0;
+  for (const { name, blob, crc, date } of entries) {
+    const bytes = new TextEncoder().encode(name);
+    const at = new Date(date || Date.now());
+    const common = [
+      [2, 20], [2, 0x0800], [2, 0], // version requise, noms en UTF-8, aucune compression
+      [2, (at.getHours() << 11) | (at.getMinutes() << 5) | (at.getSeconds() >> 1)],
+      [2, (Math.max(0, at.getFullYear() - 1980) << 9) | ((at.getMonth() + 1) << 5) | at.getDate()],
+      [4, crc], [4, blob.size], [4, blob.size], [2, bytes.length], [2, 0],
+    ];
+    parts.push(record([[4, 0x04034b50], ...common]), bytes, blob);
+    // Créée « sous Unix » (3) : sinon, unzip lit les noms dans l'encodage de MS-DOS et abîme les accents.
+    directory.push(record([[4, 0x02014b50], [2, (3 << 8) | 20], ...common, [2, 0], [2, 0], [2, 0], [4, 0o100644 * 65_536], [4, offset]]), bytes);
+    offset += 30 + bytes.length + blob.size;
+    directorySize += 46 + bytes.length;
+  }
+  const end = record([[4, 0x06054b50], [2, 0], [2, 0], [2, entries.length], [2, entries.length], [4, directorySize], [4, offset], [2, 0]]);
+  return new Blob([...parts, ...directory, end], { type: 'application/zip' });
+}
+
+const ZIP_MAX_BYTES = 500 * 1024 * 1024; // au-delà, un téléphone manquerait de mémoire
+const ZIP_MAX_FAILURES = 3; // d'affilée : MyGES est en panne, inutile d'insister
+const BUSY_WAIT_MS = 5_000;
+const BUSY_RETRIES = 13; // une minute : la fenêtre de la limite du serveur
+
+/** Dossier en cours de téléchargement, un seul à la fois : { key, name, node, stop }. */
+let bundle = null;
+
+const pause = (ms, signal) => new Promise((resolve) => {
+  setTimeout(resolve, ms);
+  signal.addEventListener('abort', resolve, { once: true });
+});
+
+/** Un fichier du dossier et sa somme de contrôle, ou null s'il n'a pas pu être lu. */
+async function readFile(path, signal) {
+  for (let attempt = 0; !signal.aborted; attempt++) {
+    try {
+      const blob = await (await api(path, { signal })).blob();
+      return { blob, crc: crc32(new Uint8Array(await blob.arrayBuffer())) };
+    } catch (e) {
+      // 429 : un autre téléchargement est en cours, ou trop de demandes en une minute.
+      if (e.status !== 429 || attempt === BUSY_RETRIES) return null;
+      await pause(BUSY_WAIT_MS, signal);
+    }
+  }
+  return null;
+}
+
+/** Lit les fichiers un par un, puis enregistre l'archive. Rend la phrase à afficher. */
+async function downloadFolder(folder, signal, progress) {
+  const entries = [];
+  const missing = [];
+  const used = new Set();
+  let size = 0;
+  let failures = 0;
+  for (const [i, file] of folder.files.entries()) {
+    progress(i + 1);
+    const read = size < ZIP_MAX_BYTES && failures < ZIP_MAX_FAILURES
+      ? await readFile(`/api/documents/${folder.id}/${file.id}?name=${encodeURIComponent(file.fileName)}`, signal)
+      : null;
+    if (signal.aborted) return 'Téléchargement annulé.';
+    failures = read ? 0 : failures + 1;
+    if (!read) {
+      missing.push(file.title);
+      continue;
+    }
+    size += read.blob.size;
+    entries.push({ name: safeName(file.fileName, used), date: file.date, ...read });
+  }
+  if (!entries.length) return 'Aucun fichier n\'a pu être lu. Réessaie dans un instant.';
+  saveBlob(zipBlob(entries), `${safeName(folder.name)}.zip`);
+  if (!missing.length) return `${plural(entries.length, 'fichier')} dans l'archive.`;
+  const others = missing.length - 5;
+  return `${plural(entries.length, 'fichier')} dans l'archive. À télécharger à part : ${missing.slice(0, 5).join(', ')}${others > 0 ? ` et ${plural(others, 'autre')}` : ''}.`;
+}
+
+/**
+ * Bouton « Tout télécharger » d'un dossier. Il devient « Annuler » pendant l'opération, qui
+ * continue si on change d'écran : revenir au dossier retrouve le même bouton, avec son avancée.
+ */
+function bundleTools(folder) {
+  const key = withYear(`/api/documents/${folder.id}`); // les documents annuels changent avec l'année
+  if (bundle?.key === key) return bundle.node;
+  const label = 'Tout télécharger';
+  const status = h('p', { class: 'muted small', role: 'status' });
+  const button = h('button', {
+    type: 'button',
+    onclick: async () => {
+      if (bundle?.node === node) return bundle.stop.abort();
+      if (bundle) {
+        status.textContent = `Un dossier à la fois : « ${bundle.name} » est en cours.`;
+        return;
+      }
+      const stop = new AbortController();
+      bundle = { key, name: folder.name, node, stop };
+      status.textContent = '';
+      try {
+        status.textContent = await downloadFolder(folder, stop.signal, (n) => { button.textContent = `Annuler (${n} sur ${folder.files.length})`; });
+      } catch {
+        status.textContent = 'Archive impossible à créer : télécharge les fichiers un par un.';
+      }
+      bundle = null;
+      button.textContent = label;
+    },
+  }, label);
+  const node = h('div', { class: 'bundle' }, button, status);
+  return node;
+}
+
 const SEMESTERLESS = 'Autres matières';
 const ALL_YEAR = 'Toute l\'année';
 
@@ -2369,6 +2522,7 @@ async function documentsView() {
     const latest = folder.files.reduce((max, file) => Math.max(max, file.date ?? 0), 0);
     pane.replaceChildren(...[back,
       h('div', { class: 'pane-head' }, heading, h('span', { class: 'muted small' }, [plural(folder.files.length, 'fichier'), latest && `mis à jour le ${shortFormat.format(latest)}`].filter(Boolean).join(' · '))),
+      folder.files.length > 1 && bundleTools(folder),
       filters, list].filter(Boolean));
   };
 

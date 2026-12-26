@@ -180,7 +180,7 @@ export async function handleLoginModal(interaction: ModalSubmitInteraction) {
         attempts.delete(usernameKey);
 
         await interaction.editReply({
-            content: `✅ **Connexion réussie !**\nBonjour **${username}**, je suis connecté à ton compte MyGes.\nTu peux maintenant utiliser \`/agenda\`, \`/notes\`, etc.\n\n🔔 Je t'enverrai aussi en MP tes **nouvelles notes** et **absences**, un **rappel avant chaque rendu et chaque examen** et les **changements de ton agenda** (cours annulé, déplacé, changement de salle), et le soir les **nouveaux supports de cours** et les **événements de l'école**. Réglable avec \`/alertes\`.\n\n🔒 Je garde ton identifiant et ton mot de passe, **chiffrés**, pour lire MyGES à ta place. L'hébergeur du bot a la clé. \`/logout\` les supprime.`,
+            content: `✅ **Connexion réussie !**\nBonjour **${username}**, je suis connecté à ton compte MyGes.\nTu peux maintenant utiliser \`/agenda\`, \`/notes\`, etc.\n\n🔔 Je t'enverrai aussi en MP tes **nouvelles notes** et **absences**, un **rappel avant chaque rendu et chaque examen** et les **changements de ton agenda** (cours annulé, déplacé, changement de salle), et le soir les **nouveaux supports de cours** et les **événements et actualités de l'école**. Réglable avec \`/alertes\`.\n\n🔒 Je garde ton identifiant et ton mot de passe, **chiffrés**, pour lire MyGES à ta place. L'hébergeur du bot a la clé. \`/logout\` les supprime.`,
             allowedMentions: { parse: [] },
         });
 

@@ -15,6 +15,13 @@ export const ANNOUNCED_PATCH = 'v4.10.1';
  */
 export const PAST_RELEASES: { version: string; name: string; summary: string }[] = [
     {
+        version: 'v4.11.0',
+        name: 'En toute clarté',
+        summary:
+            '• « Ce qu\'on retient, ou pas » : un bouton du panel dit ce qui est gardé, combien de temps, et comment tout effacer.\n' +
+            '• La page de connexion du panel est redessinée, et tu peux y afficher ton mot de passe avant de l\'envoyer.',
+    },
+    {
         version: 'v4.10.1',
         name: 'Le récap complet',
         summary:
@@ -45,27 +52,28 @@ export function buildChangelogEmbed(client: Client, since?: string): EmbedBuilde
     // Annonce publique : le lien du panel n'y figure que s'il a été renseigné.
     const panelLink = panelPublicUrl();
     return new EmbedBuilder()
-        .setTitle(`🚀 Mise à jour ${BOT_VERSION} - "En toute clarté"`)
+        .setTitle(`🚀 Mise à jour ${BOT_VERSION} - "Au courant de tout"`)
         .setDescription(
-            'Tu peux maintenant voir ce que le panel et le bot retiennent de toi, et ce qu\'ils ne retiennent pas.' +
+            'Les actualités de l\'école arrivent en MP, et une nouvelle note vient avec ta moyenne.' +
             (missed.length ? `\n\n📦 Ce serveur passe directement de la ${since} à la ${BOT_VERSION} : les versions sautées sont résumées plus bas.` : '')
         )
         .setColor(0x5865f2)
         .setThumbnail(client.user?.displayAvatarURL() || null)
         .addFields(
             {
-                name: '🔒 « Ce qu\'on retient, ou pas »',
+                name: '🔔 Tes MP en disent plus',
                 value:
-                    '• Un bouton sur la page de connexion du panel et dans « Mon profil » : ce qui est gardé, combien de temps, et comment tout effacer.\n' +
-                    '• Le panel n\'enregistre jamais ton mot de passe.\n' +
-                    '• Le bot, lui, le garde si tu as fait `/login`, pour lire MyGES à ta place. Il est chiffré, l\'hébergeur a la clé, et `/logout` le supprime.',
+                    '• **Actualités de l\'école** : un MP le soir quand l\'école en publie une. C\'est déjà actif si tu reçois les événements. Pour couper les deux : `/alertes`.\n' +
+                    '• **Nouvelle note** : le MP donne aussi la moyenne de la matière et ta moyenne générale.\n' +
+                    '• **Silence la nuit**, si tu le veux : de 22 h à 7 h, seuls les rappels de rendus partent. Le bouton 🌙 est dans `/alertes`.',
             },
             {
-                name: '🖥️ Une nouvelle page de connexion',
-                value:
-                    '• Redessinée, sur téléphone comme sur ordinateur.\n' +
-                    '• Tu peux afficher ton mot de passe avant de l\'envoyer, et la touche Verr. Maj est signalée.\n' +
-                    '• MyGES est en panne ? Ton mot de passe reste dans le champ, plus besoin de le retaper.',
+                name: '📁 Un dossier de cours d\'un coup',
+                value: '• Dans les documents du panel, « Tout télécharger » enregistre tout un dossier dans une seule archive ZIP.',
+            },
+            {
+                name: '⏸️ Pour les administrateurs',
+                value: '• Si le compte de référence ne peut plus lire MyGES, le bot le dit une fois dans le salon des alertes projets, et `/config` l\'affiche.',
             },
             ...missed.map((r) => ({ name: `⏪ ${r.version} · ${r.name}`, value: r.summary })),
             {

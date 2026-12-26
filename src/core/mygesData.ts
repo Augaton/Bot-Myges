@@ -11,7 +11,7 @@ import { ProjectService } from '../myges/services/project';
 import { SchoolService } from '../myges/services/school';
 import { getCurrentYear } from '../utils/schoolYear';
 import { logError } from '../utils/logger';
-import { noteCourses, noteEvents, noteProjects } from './mygesFormat';
+import { noteCourses, noteEvents, noteNews, noteProjects } from './mygesFormat';
 import type { GesAuthenticationToken } from '../myges/types/auth';
 
 const TTL_MS = {
@@ -297,7 +297,11 @@ export function getStudentPhoto(userId: string, token: GesAuthenticationToken, i
 }
 
 export function getNews(userId: string, token: GesAuthenticationToken): Promise<any> {
-    return cached(userId, 'news', TTL_MS.profile, async () => (await SchoolService.getNews(token)) ?? []);
+    return cached(userId, 'news', TTL_MS.profile, async () => {
+        const news = (await SchoolService.getNews(token)) ?? [];
+        noteNews(news);
+        return news;
+    });
 }
 
 /** Un brouillon n'existe pas encore pour les étudiants : ni annonce, ni rappel, ni affichage. */

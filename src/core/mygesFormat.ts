@@ -13,6 +13,7 @@ const EXPECTED = {
     groupes: ['project_group_id', 'project_group_students'],
     membres: ['u_id'],
     événements: ['event_id', 'event_title', 'event_date', 'end_subscription_date'],
+    actualités: ['ne_id', 'title', 'html', 'date'],
 };
 type Kind = keyof typeof EXPECTED;
 
@@ -71,6 +72,7 @@ export function noteProjects(raw: unknown) {
 }
 
 export const noteEvents = (raw: unknown) => note('événements', list(raw));
+export const noteNews = (raw: any) => note('actualités', list(raw?.content ?? raw));
 
 /** Une ligne par famille déjà rencontrée depuis le démarrage. */
 export const formatReport = (): string[] => [...fields.keys()].map((kind) => `${missing(kind).length ? '⚠️' : '✅'} ${kind} : ${describe(kind)}`);

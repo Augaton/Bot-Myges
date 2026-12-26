@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const { dist, json, mockFetch } = require('./helpers');
 
 const { formatReport, noteCourses } = dist('core/mygesFormat.js');
-const { getAssignments, getEvents, getTimetable } = dist('core/mygesData.js');
+const { getAssignments, getEvents, getNews, getTimetable } = dist('core/mygesData.js');
 const { isExam } = dist('utils/format.js');
 
 const token = { token_type: 'bearer', access_token: 't' };
@@ -20,6 +20,7 @@ test('format : champs absents et types de cours journalisés une fois, sans aucu
         json(200, { result: [{ project_id: 9, name: 'Projet secret', project_type_group: 'Libre', groups: [{ project_group_id: 3, project_group_students: [{ u_id: 7, name: 'Secret' }] }], steps: [{ psp_id: 1, psp_type: 'Rendu', psp_limit_date: 5, files: [{ psf_id: 4, groupe: 3 }] }] }] }),
         json(200, { result: [] }),
         json(200, { result: [{ id: 5, event_title: 'Soirée secrète', event_date: 9 }] }),
+        json(200, { result: { content: [{ ne_id: 6, title: 'Annonce secrète', html: 'x', date: 9 }] } }),
     ]);
     const day = (n) => new Date(n * 86_400_000);
     await getTimetable('f1', token, day(0), day(1));
@@ -29,6 +30,7 @@ test('format : champs absents et types de cours journalisés une fois, sans aucu
     noteCourses([course]); // déjà dit
     await getAssignments('f1', token, '2026');
     await getEvents('f1', token);
+    await getNews('f1', token);
 
     assert.deepStrictEqual(lines, [
         '[FORMAT] MyGES, cours : champs attendus présents. Types vus : Cours.',
@@ -39,6 +41,7 @@ test('format : champs absents et types de cours journalisés une fois, sans aucu
         '[FORMAT] MyGES, groupes : champs attendus présents.',
         '[FORMAT] MyGES, membres : champs attendus présents.',
         '[FORMAT] MyGES, événements : jamais vus : event_id, end_subscription_date. Reçus : event_date, event_title, id.',
+        '[FORMAT] MyGES, actualités : champs attendus présents.',
     ]);
     const report = formatReport();
     assert.strictEqual(report[0], '✅ cours : champs attendus présents. Types vus : Cours, Examen.');

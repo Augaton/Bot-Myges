@@ -4,7 +4,7 @@ import {
     PermissionFlagsBits, PermissionsBitField, SlashCommandBuilder,
 } from 'discord.js';
 import { Command, CommandInteraction } from '../core/command';
-import { getGuildConfig, hasAccount, loadData, saveData } from '../core/store';
+import { accountState, getGuildConfig, loadData, saveData } from '../core/store';
 import { publishHub, removeHub } from '../core/hub';
 import { isBotOwner } from '../config';
 import { limitLifetime } from '../utils/collector';
@@ -69,13 +69,17 @@ const command: Command = {
             const adminHasAccount = !!data.users[adminId];
             const isSelfRef = cfg.referenceUserId === adminId;
 
+            const refState = cfg.referenceUserId ? accountState(cfg.referenceUserId) : 'absent';
             const refStatus = cfg.referenceUserId
-                ? hasAccount(cfg.referenceUserId)
-                    ? `<@${cfg.referenceUserId}> ✅ connecté`
-                    : `<@${cfg.referenceUserId}> ⚠️ non connecté (\`/login\` requis)`
+                ? `<@${cfg.referenceUserId}> ${{
+                    ok: '✅ connecté',
+                    refused: '⚠️ mot de passe refusé par MyGES (refaire `/login`)',
+                    absent: '⚠️ non connecté (`/login` requis)',
+                }[refState]}`
                 : '*non défini*';
 
-            const ready = cfg.announcementChannelId && cfg.referenceUserId;
+            const complete = cfg.announcementChannelId && cfg.referenceUserId;
+            const ready = complete && refState === 'ok';
 
             // Un salon où le bot ne peut pas écrire fait échouer les alertes en
             // silence : on le signale dès la configuration.
@@ -105,6 +109,8 @@ const command: Command = {
                         name: '📊 État',
                         value: ready
                             ? '✅ Les alertes projets sont actives sur ce serveur.'
+                            : complete
+                            ? '⏸️ Les alertes projets sont **en pause** : le compte de référence doit refaire `/login`, ou un administrateur connecté peut désigner le sien.'
                             : "⚠️ Il faut **un salon d'alertes** ET **un compte de référence** pour activer les alertes.",
                     }
                 );
@@ -219,6 +225,7 @@ const command: Command = {
                     // était indisponible à cet instant précis.
                     if (cfg.referenceUserId !== i.user.id) cfg.projectsSeeded = false;
                     cfg.referenceUserId = i.user.id;
+                    delete cfg.referenceIssue;
                     log('CONFIG', `${guild.name} : compte de référence = ${i.user.id} (son propre compte)`);
                 } else if (i.isButton() && i.customId === 'cfg_hub_remove') {
                     await removeHub(i.client, cfg);

@@ -66,3 +66,7 @@ export function generalAverage(subjects: Subject[]): number | null {
     }
     return graded.reduce((sum, s) => sum + s.average!, 0) / graded.length;
 }
+
+/** Avant les moyennes définitives, le contrôle continu donne déjà une tendance. */
+export const provisionalAverage = (subjects: Subject[]): number | null =>
+    generalAverage(subjects.map((s) => ({ ...s, average: s.average ?? s.ccAverage })));

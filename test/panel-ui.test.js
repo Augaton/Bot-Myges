@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const vm = require('node:vm');
+const zlib = require('node:zlib');
 const { dist, json, redirect } = require('./helpers');
 const { tempDir } = require('./tmp');
 
@@ -90,10 +91,12 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
             return;
         }
         const all = { ...headers, ...(cookie ? { Cookie: cookie } : {}), ...(method === 'POST' ? { Origin: `http://127.0.0.1:${port}` } : {}) };
+        let done = false;
         const req = http.request({ host: '127.0.0.1', port, method, path: url, headers: all }, (res) => {
             const chunks = [];
             res.on('data', (c) => chunks.push(c));
             res.on('end', () => {
+                done = true;
                 const set = res.headers['set-cookie']?.[0];
                 if (set) {
                     rawCookie = set;
@@ -105,7 +108,11 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
             });
         });
         req.on('error', reject);
-        signal?.addEventListener('abort', () => { aborted.push(url); req.destroy(signal.reason); });
+        signal?.addEventListener('abort', () => {
+            if (done) return; // déjà reçue en entier : rien à annuler
+            aborted.push(url);
+            req.destroy(signal.reason);
+        });
         req.end(body);
     });
 
@@ -134,6 +141,7 @@ function browser({ storage, cookie: startCookie = '', hash = '', clock = 0 } = {
         navigator: { clipboard: { writeText: async (text) => { copied.push(text); } } },
         Blob,
         TextDecoder,
+        TextEncoder,
         AbortController,
     });
     if (clock) vm.runInContext(`Date.now = () => ${clock}`, context); // l'heure vue par le panel
@@ -463,7 +471,7 @@ test('documents : dossiers, catégories et recherche', async (t) => {
 
     await page.root.all((e) => e.className === 'tab' && e.textContent === 'Calendriers (1)')[0].click();
     assert.doesNotMatch(page.text(), /Guide 3/);
-    await page.button('Tout').click();
+    await page.button('Tout (').click();
     assert.match(page.text(), /Guide 3/);
 
     const search = page.byId('recherche');
@@ -2012,6 +2020,131 @@ test('actualités : un texte n\'est coupé que si « Lire la suite » existe', a
     const clamped = page.root.all((e) => e.className.includes('clamp')).map((e) => e.textContent[0]);
     assert.deepStrictEqual(clamped, ['y']);
     assert.strictEqual(page.root.all((e) => e.tag === 'button' && e.textContent === 'Lire la suite').length, 1);
+});
+
+/** Contenu d'un ZIP sans compression : { nom: texte }, sommes de contrôle et longueurs vérifiées. */
+async function unzip(blob) {
+    const data = Buffer.from(await blob.arrayBuffer());
+    const end = data.length - 22;
+    assert.strictEqual(data.readUInt32LE(end), 0x06054b50);
+    const files = {};
+    let at = data.readUInt32LE(end + 16);
+    assert.strictEqual(at + data.readUInt32LE(end + 12), end, 'répertoire central à sa place');
+    for (let n = 0; n < data.readUInt16LE(end + 10); n++) {
+        assert.strictEqual(data.readUInt32LE(at), 0x02014b50);
+        const [crc, size, nameLength, local] = [data.readUInt32LE(at + 16), data.readUInt32LE(at + 24), data.readUInt16LE(at + 28), data.readUInt32LE(at + 42)];
+        const name = data.toString('utf8', at + 46, at + 46 + nameLength);
+        assert.strictEqual(data.readUInt32LE(local), 0x04034b50);
+        assert.strictEqual(data.toString('utf8', local + 30, local + 30 + nameLength), name);
+        const content = data.subarray(local + 30 + nameLength, local + 30 + nameLength + size);
+        assert.strictEqual(crc, zlib.crc32(content), name);
+        assert.ok(!(name in files), `doublon : ${name}`);
+        files[name] = content.toString();
+        at += 46 + nameLength;
+    }
+    return files;
+}
+
+const folderMock = (labels, answer) => mygesMock([
+    ...labels.map((_, i) => [`/me/42/files/${i + 1}`, (url, init) => answer(i + 1, init)]),
+    ['/me/42/files', () => json(200, { result: labels.map((label, i) => ({ oc_id: i + 1, label, extension: 'txt', update_date: now - i * H })) })],
+]);
+const plainFile = (text) => new Response(text, { headers: { 'content-type': 'application/octet-stream' } });
+
+test('documents : tout un dossier en une archive, noms nettoyés et sans doublon', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    folderMock(['Énoncé', 'cours', 'Cours', '../../secret'], (id) => plainFile(`contenu ${id} é`));
+    const page = browser();
+    await page.settle();
+    await page.signIn('archive', 'bon');
+    await page.go('documents');
+    await page.folder('Réseaux').click();
+    await page.button('Tout télécharger').click();
+    await page.settle();
+
+    assert.strictEqual(page.blobs.length, 1);
+    const files = await unzip(page.blobs[0]);
+    assert.deepStrictEqual(Object.values(files), [1, 2, 3, 4].map((id) => `contenu ${id} é`));
+    assert.deepStrictEqual(Object.keys(files).slice(0, 3), ['Énoncé.txt', 'cours.txt', 'Cours (2).txt']);
+    assert.ok(Object.keys(files).every((name) => !/[\\/]/.test(name)), 'aucun chemin dans un nom');
+    assert.match(page.text(), /4 fichiers dans l'archive\./);
+    assert.ok(page.button('Tout télécharger'), 'le bouton est de nouveau prêt');
+});
+
+test('documents : un fichier illisible est cité et n\'empêche pas l\'archive ; trois d\'affilée arrêtent les demandes', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    let broken = [2];
+    const read = [];
+    folderMock(['Un', 'Deux', 'Trois', 'Quatre', 'Cinq'], (id) => {
+        read.push(id);
+        return broken.includes(id) ? json(500, {}) : plainFile(`contenu ${id}`);
+    });
+    const page = browser();
+    await page.settle();
+    await page.signIn('troue', 'bon');
+    await page.go('documents');
+    await page.folder('Réseaux').click();
+    await page.button('Tout télécharger').click();
+    await page.settle();
+    assert.deepStrictEqual(Object.keys(await unzip(page.blobs[0])), ['Un.txt', 'Trois.txt', 'Quatre.txt', 'Cinq.txt']);
+    assert.match(page.text(), /4 fichiers dans l'archive\. À télécharger à part : Deux\./);
+
+    broken = [1, 2, 3, 4, 5];
+    read.length = 0;
+    await page.button('Tout télécharger').click();
+    await page.settle();
+    assert.strictEqual(page.blobs.length, 1, 'aucune archive vide');
+    assert.deepStrictEqual([...new Set(read)], [1, 2, 3]);
+    assert.match(page.text(), /Aucun fichier n'a pu être lu/);
+});
+
+test('documents : serveur occupé, le fichier est redemandé après une attente', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    folderMock(['Un', 'Deux'], (id) => plainFile(`contenu ${id}`));
+    const page = browser();
+    await page.settle();
+    await page.signIn('occupe', 'bon');
+    await page.go('documents');
+    await page.folder('Réseaux').click();
+    const waits = [];
+    page.context.setTimeout = (fn, ms) => { waits.push(ms); if (ms < 60_000) setImmediate(fn); };
+    page.failNext(429, '<html>', '/api/documents/42/2?name=Deux.txt');
+    await page.button('Tout télécharger').click();
+    await page.settle();
+    assert.deepStrictEqual(await unzip(page.blobs[0]), { 'Un.txt': 'contenu 1', 'Deux.txt': 'contenu 2' });
+    assert.deepStrictEqual(waits.filter((ms) => ms < 60_000), [5_000]);
+});
+
+test('documents : le téléchargement d\'un dossier continue ailleurs, s\'annule, et s\'arrête à la déconnexion', { timeout: 15_000 }, async (t) => {
+    t.mock.method(console, 'log', () => {});
+    const hang = (_, init) => new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason)));
+    folderMock(['Un', 'Deux', 'Trois'], (id, init) => (id === 1 ? plainFile('contenu 1') : hang(id, init)));
+    const page = browser();
+    await page.settle();
+    await page.signIn('annuler', 'bon');
+    await page.go('documents');
+    await page.folder('Réseaux').click();
+    page.button('Tout télécharger').click();
+    await page.settle();
+    assert.ok(page.button('Annuler (2 sur 3)'), page.text());
+
+    await page.go('notes');
+    await page.go('documents');
+    assert.ok(page.button('Annuler (2 sur 3)'), 'le même bouton au retour');
+    await page.button('Annuler (2 sur 3)').click();
+    await page.settle();
+    assert.deepStrictEqual(page.aborted, ['/api/documents/42/2?name=Deux.txt']);
+    assert.match(page.text(), /Téléchargement annulé/);
+    assert.strictEqual(page.blobs.length, 0);
+
+    page.button('Tout télécharger').click();
+    await page.settle();
+    vm.runInContext('showLogin()', page.context);
+    await page.settle();
+    assert.strictEqual(page.aborted.length, 2);
+    assert.strictEqual(page.blobs.length, 0);
+    assert.strictEqual(vm.runInContext('bundle', page.context), null);
 });
 
 test('documents : le focus suit l\'ouverture d\'un dossier et le retour, l\'erreur d\'un téléchargement est amenée à l\'écran', async (t) => {

@@ -47,6 +47,34 @@ test('rapport : compte de référence déconnecté signalé, nom de serveur sans
     assert.doesNotMatch(embed.description, /(^|[^\\])\[lien\]\(/);
 });
 
+test('compte de référence dont MyGES refuse le mot de passe : signalé dans /serveurs et dans /config', async () => {
+    const data = setup();
+    data.users.ref1.refusedAt = Date.now();
+    const embed = serveurs.serversReport([guild('grand', 'Grand serveur', 120)], data).toJSON();
+    assert.match(embed.description, /Compte de référence ⚠️ mot de passe refusé/);
+
+    const { EventEmitter } = require('node:events');
+    const open = async () => {
+        let view;
+        const collector = Object.assign(new EventEmitter(), { resetTimer: () => {}, stop: () => {} });
+        await dist('commands/config.js').default.execute({
+            inCachedGuild: () => true, memberPermissions: { has: () => true }, user: { id: 'ref1', tag: 'ref1' },
+            guild: { id: 'grand', name: 'Grand serveur', members: { me: null }, channels: { cache: new Map(), fetch: async () => null } },
+            deferReply: async () => {},
+            editReply: async (v) => { view ??= v; return { createMessageComponentCollector: () => collector }; },
+        });
+        collector.emit('end');
+        return view.embeds[0].toJSON().fields.map((f) => f.value).join('\n');
+    };
+    const refused = await open();
+    assert.match(refused, /<@ref1> ⚠️ mot de passe refusé par MyGES/);
+    assert.match(refused, /⏸️ Les alertes projets sont \*\*en pause\*\*/);
+    delete data.users.ref1.refusedAt;
+    const fine = await open();
+    assert.match(fine, /<@ref1> ✅ connecté/);
+    assert.match(fine, /✅ Les alertes projets sont actives/);
+});
+
 test('rapport : une longue liste est résumée sans dépasser la limite de Discord', () => {
     const data = setup();
     const many = Array.from({ length: 300 }, (_, i) => guild(String(1000 + i), `Serveur ${i}`, 300 - i));

@@ -1,7 +1,7 @@
 // Réponses de l'API du panel : seulement ce que l'écran affiche, jamais la réponse
 // brute de MyGes. Tout est du texte : le navigateur l'insère sans l'interpréter.
-import { courseName, coursePlace, fullName, getNextStep, groupChoiceOpen, groupFiles, isExam, ownGroup, paragraphs, snippet } from '../utils/format';
-import { generalAverage, toSubject } from '../utils/grades';
+import { courseName, coursePlace, fullName, getNextStep, groupChoiceOpen, groupFiles, isExam, newsText, ownGroup, paragraphs, snippet } from '../utils/format';
+import { generalAverage, provisionalAverage, toSubject } from '../utils/grades';
 import { campusOf, CourseCampus, REMOTE_CAMPUS } from '../utils/campuses';
 import { dayKey } from '../utils/datePicker';
 
@@ -57,9 +57,7 @@ export function notesView(raw: any) {
     }
     return [...groups.keys()].sort(collator.compare).map((name) => {
         const subjects = groups.get(name)!.map(toSubject).sort((a, b) => collator.compare(a.name, b.name));
-        // Avant les moyennes définitives, le contrôle continu donne déjà une tendance.
-        const provisional = generalAverage(subjects.map((s) => ({ ...s, average: s.average ?? s.ccAverage })));
-        return { name, average: generalAverage(subjects), provisional, subjects };
+        return { name, average: generalAverage(subjects), provisional: provisionalAverage(subjects), subjects };
     });
 }
 
@@ -302,7 +300,7 @@ export function newsView(raw: any) {
         const date = new Date(n?.date).getTime();
         return {
             title: snippet(n?.title || n?.subject || 'Sans titre', 160),
-            body: paragraphs(n?.summary || n?.html || n?.content || n?.message || n?.body || n?.description || '', 4_000),
+            body: paragraphs(newsText(n), 4_000),
             date: Number.isFinite(date) ? date : null,
         };
     });

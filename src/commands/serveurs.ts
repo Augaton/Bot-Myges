@@ -4,7 +4,7 @@ import {
 import { Command, CommandInteraction } from '../core/command';
 import { BOT_VERSION, isBotOwner } from '../config';
 import { formatReport } from '../core/mygesFormat';
-import { hasAccount, loadData, SavedData, sessionCount } from '../core/store';
+import { accountState, loadData, SavedData, sessionCount } from '../core/store';
 import { md } from '../utils/markdown';
 
 // Une description d'embed tient 4 096 caractères : au-delà, on résume.
@@ -31,7 +31,7 @@ export function serversReport(guilds: GuildInfo[], data: SavedData = loadData())
         // Lu tel quel : getGuildConfig créerait une configuration vide.
         const cfg = data.guilds[g.id];
         const reference = cfg?.referenceUserId
-            ? (hasAccount(cfg.referenceUserId) ? '✅' : '⚠️ déconnecté')
+            ? { ok: '✅', refused: '⚠️ mot de passe refusé', absent: '⚠️ déconnecté' }[accountState(cfg.referenceUserId)]
             : '❌';
         const joined = g.joinedTimestamp ? ` · arrivé le <t:${Math.floor(g.joinedTimestamp / 1000)}:D>` : '';
         const line = `**${md(g.name)}** · \`${g.id}\`\n`

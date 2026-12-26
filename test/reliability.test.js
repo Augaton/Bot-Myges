@@ -278,6 +278,72 @@ test('annonces : une configuration déjà en service continue d\'annoncer normal
     assert.deepStrictEqual(client.posts.map((p) => p.name), ['Projet 2']);
 });
 
+/** Salons simulés : le titre de chaque message posté, et une panne à la demande. */
+function noticeClient() {
+    const box = { posts: [], down: false };
+    box.channels = { fetch: async (id) => ({ isSendable: () => true, send: async (payload) => {
+        if (box.down) throw new Error('ECONNRESET');
+        box.posts.push({ id, payload, title: payload.embeds[0].data.title });
+    } }) };
+    return box;
+}
+
+test('annonces en pause : compte de référence déconnecté, dit une seule fois et sans le nommer', async (t) => {
+    quiet(t);
+    clearAccounts();
+    account('ref-parti');
+    guild('orphelin', 'ref-parti');
+    guild('muet', 'ref-parti', { announcementChannelId: undefined });
+    guild('jamais', undefined);
+    store.eraseUser(store.loadData(), 'ref-parti');
+    const client = noticeClient();
+    kordis();
+    client.down = true;
+    await runProjectCheck(client);
+    client.down = false;
+    await runProjectCheck(client);
+    await runProjectCheck(client);
+    assert.deepStrictEqual(client.posts.map((p) => [p.id, p.title]), [['salon-orphelin', '⏸️ Annonces de projets en pause']], 'réessayé après une panne, puis plus rien');
+    assert.doesNotMatch(JSON.stringify(client.posts), /ref-parti/);
+    assert.deepStrictEqual(client.posts[0].payload.allowedMentions, { parse: [] });
+});
+
+test('annonces en pause : un refus isolé attend le lendemain, une reconnexion remet tout à zéro', async (t) => {
+    quiet(t);
+    clearAccounts();
+    const creds = account('ref-refuse');
+    guild('refuse', 'ref-refuse', { projectsSeeded: true });
+    const client = noticeClient();
+    const seen = kordis({ '/projects': () => json(200, { result: [] }) });
+    const refuse = (hoursLater) => Object.assign(creds, { refusedAt: Date.now() - hoursLater * H, retriedAt: Date.now() });
+
+    refuse(0);
+    await runProjectCheck(client);
+    assert.deepStrictEqual(client.posts, [], 'une panne de MyGES peut refuser tout le monde');
+    refuse(24);
+    await runProjectCheck(client);
+    await runProjectCheck(client);
+    assert.strictEqual(client.posts.length, 1, 'refus confirmé : dit une fois');
+    assert.strictEqual(seen.logins, 0, 'aucun essai de plus');
+
+    // Le compte se reconnecte : la prochaine pause sera signalée à son tour.
+    delete creds.refusedAt;
+    delete creds.retriedAt;
+    store.openSession('ref-refuse', { token_type: 'bearer', access_token: 't' });
+    await runProjectCheck(client);
+    assert.strictEqual(store.getGuildConfig(store.loadData(), 'refuse').referenceIssue, undefined);
+    store.eraseUser(store.loadData(), 'ref-refuse');
+    await runProjectCheck(client);
+    assert.strictEqual(client.posts.length, 2);
+
+    // Supprimé après 30 jours de refus : la pause était déjà annoncée.
+    account('ref-refuse');
+    guild('refuse', 'ref-refuse', { projectsSeeded: true, referenceIssue: 'told' });
+    store.eraseUser(store.loadData(), 'ref-refuse');
+    await runProjectCheck(client);
+    assert.strictEqual(client.posts.length, 2, 'pas deux fois');
+});
+
 test('annonces : un libellé démesuré n\'arrête pas les alertes des autres projets', async (t) => {
     quiet(t);
     clearAccounts();

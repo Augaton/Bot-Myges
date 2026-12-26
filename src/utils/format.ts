@@ -39,6 +39,9 @@ export function snippet(raw: unknown, max = 120): string {
     return clip(toText(raw, ' ').replace(/\s+/g, ' ').trim(), max);
 }
 
+/** Texte d'une actualité MyGes : le champ rempli varie. Encore en HTML, à passer par snippet ou paragraphs. */
+export const newsText = (n: any): string => String(n?.summary || n?.html || n?.content || n?.message || n?.body || n?.description || '');
+
 /** Comme snippet, mais garde les paragraphes : à afficher avec `white-space: pre-line`. */
 export function paragraphs(raw: unknown, max = 1_000): string {
     if (!raw) return '';

@@ -8,13 +8,14 @@
 //  • un MP quand un cours de la semaine à venir est annulé, déplacé, ajouté ou
 //    change de salle ;
 //  • un MP le soir quand un support de cours a été déposé dans une de ses matières ;
-//  • un MP le soir quand l'école publie un événement ou en clôt bientôt les inscriptions ;
+//  • un MP le soir quand l'école publie un événement ou une actualité, ou clôt bientôt des inscriptions ;
 //  • sur demande, un MP chaque matin avec les cours du jour.
+// Sur demande aussi, plus rien de 22 h à 7 h, sauf les rappels de rendus.
 import { ActionRowBuilder, ButtonBuilder, Client, EmbedBuilder, MessageCreateOptions } from 'discord.js';
 import { forgetAccount } from '../commands/logout';
 import { hubButton } from '../core/hub';
 import { panelPublicUrl } from '../config';
-import { getAbsences, getAssignments, getCourseFiles, getCourses, getCurrentYearFor, getEvents, getGrades, getTimetable, getUid } from '../core/mygesData';
+import { getAbsences, getAssignments, getCourseFiles, getCourses, getCurrentYearFor, getEvents, getGrades, getNews, getTimetable, getUid } from '../core/mygesData';
 import { getSession, getUserAlerts, loadData, loginFailure, saveData, SavedData, UserAlerts } from '../core/store';
 import { decrypt, encrypt, EncryptedData, fingerprint } from '../crypto';
 import { MyGesError } from '../myges/errors';
@@ -22,8 +23,8 @@ import { addDays, dayKey } from '../utils/datePicker';
 import { DmResult, sendDM } from '../utils/dm';
 import { courseSources, toDocuments } from '../utils/documents';
 import { Deadline, upcomingDeadlines } from '../utils/deadlines';
-import { courseName, coursePlace, discordDeadline, getCourseIcon, groupChoiceOpen, hasDeadlineTime, isExam, ownGroup, snippet } from '../utils/format';
-import { toSubject } from '../utils/grades';
+import { courseName, coursePlace, discordDeadline, getCourseIcon, groupChoiceOpen, hasDeadlineTime, isExam, newsText, ownGroup, snippet } from '../utils/format';
+import { generalAverage, provisionalAverage, toSubject } from '../utils/grades';
 import { log, logError } from '../utils/logger';
 import { md } from '../utils/markdown';
 import type { GesAuthenticationToken } from '../myges/types/auth';
@@ -156,7 +157,28 @@ export function gradeEvents(raw: any[]): GradeEvent[] {
 const fmtGrade = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/0$/, '')).replace('.', ',');
 const KIND_LABEL = { cc: 'Note', exam: 'Examen', average: 'Moyenne de la matière' } as const;
 
-function gradesEmbed(events: GradeEvent[]): EmbedBuilder {
+/** Moyenne générale de chaque période où une note vient de tomber : la même que celle du panel. */
+function periodAverages(events: GradeEvent[], raw: any[]): string {
+    return [...new Set(events.map((e) => e.trimester))].map((period) => {
+        const subjects = raw.filter((r) => String(r?.trimester_name ?? '') === period).map(toSubject);
+        const final = generalAverage(subjects);
+        const value = final ?? provisionalAverage(subjects);
+        if (value === null) return '';
+        return `📊 Moyenne générale${period ? ` · ${md(period)}` : ''} : **${fmtGrade(value)}**/20${final === null ? ' (provisoire)' : ''}`;
+    }).filter(Boolean).join('\n').slice(0, 1024);
+}
+
+/** Moyenne de la matière, si ces notes ne la donnent pas déjà ; vide avec une seule note, qu'elle répéterait. */
+function subjectAverage(events: GradeEvent[], raw: any[]): string {
+    if (events.some((e) => e.kind === 'average')) return '';
+    const { course, trimester } = events[0];
+    const subject = raw.filter((r) => String(r?.trimester_name ?? '') === trimester).map(toSubject).find((s) => s.name === course);
+    if (!subject || subject.notes.length + (subject.exam ? 1 : 0) < 2) return '';
+    if (subject.average !== null) return `\nMoyenne de la matière : **${fmtGrade(subject.average)}**/20`;
+    return subject.ccAverage === null ? '' : `\nMoyenne provisoire de la matière : **${fmtGrade(subject.ccAverage)}**/20 (contrôle continu)`;
+}
+
+function gradesEmbed(events: GradeEvent[], raw: any[]): EmbedBuilder {
     const byCourse = new Map<string, GradeEvent[]>();
     for (const e of events) {
         const key = `${e.course}|${e.trimester}`;
@@ -167,11 +189,13 @@ function gradesEmbed(events: GradeEvent[]): EmbedBuilder {
         .setColor(0x23a55a)
         .setFooter({ text: `Détail avec /notes · ${FOOTER.text}` })
         .setTimestamp();
+    const averages = periodAverages(events, raw);
+    if (averages) embed.setDescription(averages);
     for (const list of [...byCourse.values()].slice(0, 25)) {
         const { course, trimester } = list[0];
         embed.addFields({
             name: `📘 ${course}${trimester ? ` · ${trimester}` : ''}`.slice(0, 256),
-            value: list.map((e) => `• ${KIND_LABEL[e.kind]} : **${fmtGrade(e.value)}**/20`).join('\n').slice(0, 1024),
+            value: (list.map((e) => `• ${KIND_LABEL[e.kind]} : **${fmtGrade(e.value)}**/20`).join('\n') + subjectAverage(list, raw)).slice(0, 1024),
         });
     }
     return embed;
@@ -205,7 +229,7 @@ async function checkGrades(check: UserCheck, token: GesAuthenticationToken): Pro
     // de l'API) puis réapparaît n'est pas annoncée une seconde fois.
     const previous = alerts.knownGrades;
     const marked = (alerts.knownGrades = [...known, ...new Set(fresh.map((k) => k.key))]);
-    const result = await notify(check, { embeds: [gradesEmbed(fresh.map((k) => k.event))], components: openButton('notes') });
+    const result = await notify(check, { embeds: [gradesEmbed(fresh.map((k) => k.event), raw)], components: openButton('notes') });
     if (result === 'sent') log('ALERTES', `${userId} : ${fresh.length} nouvelle(s) note(s) signalée(s) en MP.`);
     // Panne de Discord : ces notes repartiront à la prochaine lecture, sauf si /alertes
     // ou un nouveau /login a touché à la liste entre-temps.
@@ -702,6 +726,14 @@ const EVENING_HOUR = 18;
 const eveningDue = (checkedOn: string | undefined, now: number): boolean =>
     new Date(now).getHours() >= EVENING_HOUR && checkedOn !== dayKey(new Date(now));
 
+// Silence de nuit, en option. Rien n'est lu : au matin, la première lecture trouve d'un coup
+// tout ce qui a changé. Les rappels de rendus partent quand même, l'échéance n'attend pas.
+const NIGHT_HOUR = 22;
+function isQuiet(alerts: UserAlerts, now: number): boolean {
+    const hour = new Date(now).getHours();
+    return alerts.quiet && (hour >= NIGHT_HOUR || hour < DIGEST_HOUR);
+}
+
 // Un enseignant dépose parfois tout un semestre d'un coup.
 const MAX_LISTED_DOCUMENTS = 15;
 
@@ -869,6 +901,72 @@ async function checkEvents(check: UserCheck, token: GesAuthenticationToken): Pro
     return true;
 }
 
+// ---------------------------------------------------------------- Actualités
+
+// MyGes n'en renvoie que dix : une ancienne y remonte quand une plus récente est retirée.
+const NEWS_MAX_AGE_MS = 7 * 24 * HOUR;
+const MAX_LISTED_NEWS = 5;
+const MAX_KNOWN_NEWS = 200;
+
+export interface NewsItem {
+    key: string;
+    title: string;
+    text: string;
+    at: number | null;
+}
+
+export function newsItems(raw: any): NewsItem[] {
+    const rows = raw?.content ?? raw;
+    return (Array.isArray(rows) ? rows : []).map((n: any) => {
+        const title = snippet(String(n?.title || n?.subject || 'Sans titre'), 160);
+        const at = n?.date ? new Date(n.date).getTime() : NaN;
+        // Sans identifiant, une actualité se reconnaît à son titre et à sa date.
+        return { key: String(n?.ne_id ?? `${title}|${at}`), title, text: snippet(newsText(n), 300), at: Number.isFinite(at) ? at : null };
+    });
+}
+
+function newsEmbed(news: NewsItem[]): EmbedBuilder {
+    const blocks = news.slice(0, MAX_LISTED_NEWS).map((n) => `**${md(n.title)}**${n.text ? `\n${md(n.text)}` : ''}`);
+    const others = news.length - MAX_LISTED_NEWS;
+    if (others > 0) blocks.push(`… et ${others} autre${others > 1 ? 's' : ''}.`);
+    return new EmbedBuilder()
+        .setTitle(news.length > 1 ? `📰 ${news.length} actualités de l'école` : '📰 Actualité de l\'école')
+        .setDescription(blocks.join('\n\n').slice(0, 4096))
+        .setColor(0x3498db)
+        .setFooter({ text: `À lire dans le panel (/panel) · ${FOOTER.text}` })
+        .setTimestamp();
+}
+
+/** Signale les actualités publiées depuis la dernière lecture. Même réglage que les événements. */
+async function checkNews(check: UserCheck, token: GesAuthenticationToken): Promise<boolean> {
+    const { userId, alerts, current } = check;
+    const news = newsItems(await getNews(userId, token));
+    if (!current()) return false;
+    const now = Date.now();
+    alerts.newsCheckedOn = dayKey(new Date(now));
+    // Liste vide : la mémoriser au premier passage ferait annoncer demain toutes les anciennes.
+    if (!news.length) return true;
+
+    const before = alerts.newsSnapshot;
+    const previous = unseal<string[]>(before);
+    const known = new Set(previous ?? []);
+    const unseen = news.filter((n) => !known.has(n.key));
+    if (previous && !unseen.length) return true;
+    const marked = (alerts.newsSnapshot = encrypt(JSON.stringify([...unseen.map((n) => n.key), ...known].slice(0, MAX_KNOWN_NEWS))));
+    // Premier passage : celles déjà en ligne sont mémorisées sans alerter.
+    const fresh = previous ? unseen.filter((n) => n.at === null || now - n.at <= NEWS_MAX_AGE_MS) : [];
+    if (!fresh.length) return true;
+
+    const result = await notify(check, { embeds: [newsEmbed(fresh)], components: panelButton() });
+    if (result === 'sent') log('ALERTES', `${userId} : ${fresh.length} actualité(s) signalée(s) en MP.`);
+    // Panne de Discord : la lecture précédente est remise, le prochain passage les retrouvera.
+    if (result === 'transient' && alerts.newsSnapshot === marked) {
+        alerts.newsSnapshot = before;
+        delete alerts.newsCheckedOn;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- Cycle
 
 let running = false;
@@ -932,24 +1030,26 @@ async function checkAllUsers(client: Client) {
         const alerts = getUserAlerts(data, userId);
         const now = Date.now();
         const refresh = alerts.dmClosed ? CLOSED_DM_REFRESH_MS : REFRESH_MS;
-        const wantsGrades = alerts.grades && now - memo.gradesAt >= refresh;
-        const wantsAbsences = alerts.absences && now - memo.absencesAt >= refresh;
+        const awake = !isQuiet(alerts, now);
+        const wantsGrades = awake && alerts.grades && now - memo.gradesAt >= refresh;
+        const wantsAbsences = awake && alerts.absences && now - memo.absencesAt >= refresh;
         const projectsStale = now - (memo.projects?.at ?? 0) >= refresh;
         // L'agenda sert aussi aux rappels d'examen.
-        const wantsAgenda = ((alerts.agenda || alerts.reminders) && now - memo.agendaAt >= refresh) || digestDue(alerts, now);
-        const wantsDocuments = alerts.documents && eveningDue(alerts.documentsCheckedOn, now);
-        const wantsEvents = alerts.events && eveningDue(alerts.eventsCheckedOn, now);
-        if (!wantsGrades && !wantsAbsences && !alerts.reminders && !wantsAgenda && !wantsDocuments && !wantsEvents) continue;
+        const wantsAgenda = awake && (((alerts.agenda || alerts.reminders) && now - memo.agendaAt >= refresh) || digestDue(alerts, now));
+        const wantsDocuments = awake && alerts.documents && eveningDue(alerts.documentsCheckedOn, now);
+        const wantsEvents = awake && alerts.events && eveningDue(alerts.eventsCheckedOn, now);
+        const wantsNews = awake && alerts.events && eveningDue(alerts.newsCheckedOn, now);
+        if (!wantsGrades && !wantsAbsences && !alerts.reminders && !wantsAgenda && !wantsDocuments && !wantsEvents && !wantsNews) continue;
 
         // Une session (et donc un appel MyGes) n'est nécessaire que pour relire
-        // notes, absences, projets, agenda, supports ou événements ; sinon, les rappels se calculent sur la dernière lecture.
+        // notes, absences, projets, agenda, supports, événements ou actualités ; sinon, les rappels se calculent sur la dernière lecture.
         let token: GesAuthenticationToken | null = null;
-        if (wantsGrades || wantsAbsences || wantsAgenda || wantsDocuments || wantsEvents || (alerts.reminders && projectsStale)) {
+        if (wantsGrades || wantsAbsences || wantsAgenda || wantsDocuments || wantsEvents || wantsNews || (alerts.reminders && projectsStale)) {
             if (pause) await new Promise((r) => setTimeout(r, PAUSE_BETWEEN_USERS_MS));
             pause = true;
             token = await getSession(userId);
             if (!token) {
-                await warnRefused(client, data, userId, creds);
+                if (awake) await warnRefused(client, data, userId, creds);
                 continue; // pas de session (MyGes en panne, mot de passe changé…)
             }
         }
@@ -998,6 +1098,13 @@ async function checkAllUsers(client: Client) {
                 changed = (await checkEvents(check, token)) || changed;
             } catch (e) {
                 logError('ALERTES', `${userId} : vérification des événements impossible :`, e);
+            }
+        }
+        if (wantsNews && token) {
+            try {
+                changed = (await checkNews(check, token)) || changed;
+            } catch (e) {
+                logError('ALERTES', `${userId} : vérification des actualités impossible :`, e);
             }
         }
         if (changed && check.current()) saveData(data);

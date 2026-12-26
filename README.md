@@ -37,7 +37,7 @@ Il est réservé aux comptes étudiants. On y trouve :
 - **Notes** : « Quelle note me faut-il ? », un simulateur de moyenne et l'évolution d'une année à l'autre.
 - **Examens** : ceux des 12 prochaines semaines, avec la salle, la note à viser et les supports de la matière.
 - **Absences** et **Projets** : l'historique, les étapes, les équipes et les rendus à venir.
-- **Documents** : aperçu des PDF, des images, du texte, du code et du contenu des archives ZIP avant de télécharger.
+- **Documents** : aperçu des PDF, des images, du texte, du code et du contenu des archives ZIP avant de télécharger. Un dossier entier se télécharge en une archive.
 - **Annuaire**, **Actualités** et **Événements** de l'école.
 
 « Aller à… » (Ctrl K ou `/`) cherche parmi les pages, les cours, les rendus, les notes et les documents. Notes, absences et documents se consultent aussi pour les années passées. Le panel s'installe sur un téléphone comme une application.
@@ -48,15 +48,18 @@ Il est réservé aux comptes étudiants. On y trouve :
 
 Elles sont toutes actives après `/login`, sauf le programme du matin. `/alertes` les coupe une par une.
 
+La même commande propose le **silence la nuit**, désactivé par défaut : de 22 h à 7 h, seuls les rappels de rendus partent. Le reste attend le matin.
+
 | Alerte | Quand |
 | --- | --- |
-| Nouvelles notes, nouvelles absences | Vérifiées toutes les heures |
+| Nouvelles notes, nouvelles absences | Vérifiées toutes les heures. Une note arrive avec la moyenne de la matière et la moyenne générale |
 | Changements d'agenda de la semaine à venir | Vérifiés toutes les heures : cours annulé, déplacé, ajouté ou changé de salle |
 | Rendus de projets et de TP | 24 h puis 2 h avant, avec le nombre de fichiers déjà déposés par ton groupe |
 | Pas encore de groupe | Une semaine avant le rendu, si tu peux choisir ton équipe |
 | Examens | Une semaine avant, puis la veille, avec l'heure et la salle |
 | Nouveaux supports de cours | Une fois par jour, après 18 h |
 | Événements de l'école | Après 18 h, à la publication, puis avant la fin des inscriptions |
+| Actualités de l'école | Une fois par jour, après 18 h |
 | Programme du matin | Vers 7 h, désactivé par défaut |
 
 Si tes messages privés sont fermés, le bot ne lit plus MyGES qu'une fois par jour pour toi.
@@ -67,7 +70,7 @@ Si tes messages privés sont fermés, le bot ne lit plus MyGES qu'une fois par j
 
 - **Le tableau de bord** : un message à boutons (Se connecter, Agenda, Notes, Panel…) qui évite à tous de retenir les commandes. Chacun reçoit sa réponse en privé. Publie-le dans un salon où les membres ne peuvent pas écrire, pour qu'il reste visible.
 - **Le salon des alertes projets** : chaque nouveau projet MyGES y est annoncé.
-- **Le compte de référence** : celui dont les projets sont annoncés. Un administrateur ne peut désigner que le sien, après `/login`.
+- **Le compte de référence** : celui dont les projets sont annoncés. Un administrateur ne peut désigner que le sien, après `/login`. S'il se déconnecte ou si MyGES refuse son mot de passe, le bot le signale une fois dans le salon des alertes.
 - **Le salon des mises à jour** : les nouveautés du bot, à chaque nouvelle version.
 
 Le bot a besoin de trois droits dans ces salons : voir le salon, envoyer des messages, intégrer des liens. `/config` signale ceux qui manquent.
