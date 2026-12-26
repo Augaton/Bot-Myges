@@ -1,79 +1,131 @@
 # Bot-Myges
 
-Bot Discord tout-en-un pour MyGES : agenda, notes, absences et projets directement sur Discord, avec des alertes en message privé. Une même instance peut servir plusieurs serveurs.
+Ton agenda, tes notes, tes absences et tes projets MyGES, dans Discord et sur un site web, avec des alertes en message privé.
 
-Écrit en TypeScript avec [discord.js](https://discord.js.org/).
+- **Dans Discord** : ta semaine et tes moyennes en image, visibles par toi seul.
+- **Dans le panel**, un site web fait pour l'ordinateur comme pour le téléphone : tout le reste, des examens aux supports de cours.
+- **En message privé** : une note tombe, un cours est déplacé, un rendu approche, tu le sais.
+
+Service non officiel, sans lien avec MyGES ni le Réseau GES. Une même instance peut servir plusieurs serveurs Discord.
+
+**Sommaire** : [Commandes](#commandes) · [Panel étudiant](#panel-étudiant) · [Alertes](#alertes-en-message-privé) · [Installer sur un serveur Discord](#sur-ton-serveur-discord) · [Tes données](#tes-données) · [Héberger le bot](#héberger-le-bot) · [Développer](#développer)
 
 ## Commandes
 
+Commence par `/login`, avec ton identifiant MyGES (`p.nom`).
+
 | Commande | Rôle |
 | --- | --- |
-| `/login`, `/logout` | Se connecter à MyGES, ou se déconnecter et supprimer ses données |
-| `/panel` | Lien vers le panel étudiant, et ton lien d'abonnement : ton calendrier suit ton agenda et tes rendus tout seul |
-| `/agenda` | Cours du jour ou de la semaine en image, avec navigation ; le prochain cours en tête |
-| `/notes` | Notes et moyennes par matière, en vue graphique ; option `annee` pour une année passée |
-| `/alertes` | Réglage des alertes en message privé |
-| `/campus` | Adresses et codes d'accès des campus |
-| `/help` | Les commandes, l'état de MyGES et les nouveautés de la version |
-| `/config` | Réglages du serveur, réservés aux administrateurs : salons des alertes et des mises à jour, tableau de bord |
-| `/serveurs` | Serveurs où est le bot, leur configuration et le format reçu de MyGES, en lecture seule (propriétaire, `OWNER_IDS`) |
+| `/login` | Se connecter à MyGES |
+| `/agenda` | Ta semaine ou ta journée en image, le prochain cours en tête |
+| `/notes` | Tes moyennes par matière en image ; option `annee` pour une année passée |
+| `/panel` | Ouvrir le panel sans retaper ton mot de passe, et t'abonner à ton agenda depuis ton calendrier |
+| `/alertes` | Choisir tes alertes en message privé |
+| `/campus` | Adresses et codes d'accès des campus, réservés aux étudiants qui y ont cours |
+| `/help` | Les commandes, l'état de MyGES et les nouveautés |
+| `/logout` | Se déconnecter et supprimer ses données |
+| `/config` | Régler le bot sur un serveur (administrateurs) |
 
-Examens, absences, projets, documents, profil, annuaire, actualités et événements se consultent dans le panel.
-
-### Tableau de bord
-
-Avec `/config`, un administrateur publie dans le salon de son choix un message à boutons : Se connecter, Agenda, Notes, Panel, Alertes, Campus, Aide et Se déconnecter. Chaque bouton lance la commande pour celui qui clique, et la réponse n'est visible que par lui : personne n'a de commande à retenir. Se déconnecter demande une confirmation. Choisir à nouveau le salon republie le message en bas ; un salon où les membres ne peuvent pas écrire le garde visible. Le bot met le message à jour à chaque démarrage.
+Les réponses ne sont visibles que par toi. Le bouton « Partager dans le salon » publie une copie de la vue affichée ; `/campus` n'en a pas.
 
 ## Panel étudiant
 
-Un site web, séparé du bot, pour consulter son agenda, ses notes, ses absences, ses projets, les actualités et ses documents. L'étudiant se connecte avec son identifiant MyGES : le mot de passe sert une seule fois à obtenir un jeton, il n'est jamais enregistré. La case « Rester connecté » garde ce jeton, chiffré, jusqu'à son expiration (7 jours environ). Depuis Mon profil, on peut déconnecter ses autres appareils. Un étudiant déjà connecté au bot n'a même pas à se connecter : le bouton « Ouvrir le panel » de `/panel` l'y fait entrer directement, avec un lien personnel qui sert une fois, dans les 10 minutes. Ce service n'a aucun lien officiel avec MyGES ni le Réseau GES.
+Il est réservé aux comptes étudiants. On y trouve :
 
-L'accueil montre le cours en cours ou le prochain, la journée en frise, les échéances, les cinq prochains jours et quatre chiffres du semestre. Un menu rangé par thème (une barre en bas et un menu « Plus » sur téléphone) mène aux pages, et « Aller à… » (Ctrl K ou `/`) cherche parmi les pages, les cours, les rendus, les notes et les documents. L'interface est sobre et dense à la souris, avec des zones à toucher de 44 px sur téléphone, en thème clair ou sombre. L'agenda colore chaque cours selon son campus, avec l'adresse et l'itinéraire, en grille sur ordinateur comme sur téléphone. Les documents s'ouvrent en aperçu avant d'être téléchargés : PDF, images, texte et code, contenu des archives ZIP. Notes, absences et documents se consultent aussi pour les années passées. Un simulateur donne la moyenne générale qu'on aurait avec des notes imaginées, et une courbe montre l'évolution des moyennes d'une année à l'autre. La page Examens réunit ceux des 12 prochaines semaines, avec la salle, la note à viser et les supports de la matière. On y trouve aussi les étudiants de toutes ses promotions et ses intervenants avec leurs photos, relayées sans être enregistrées, les événements de l'école, l'agenda au mois et un export en `.ics`. Il s'installe sur un téléphone comme une application, sans rien garder hors ligne. Seuls les comptes étudiants peuvent y entrer. Il démarre avec le bot quand `PANEL_PORT` est renseigné, ou seul avec `npm run panel`, et demande un certificat HTTPS, possible sur une simple adresse IP : voir [DEPLOY.md](DEPLOY.md).
+- **Accueil** : le cours en cours ou le prochain, la journée, les échéances et les cinq prochains jours.
+- **Agenda** : à la semaine ou au mois, coloré par campus, avec l'adresse et l'itinéraire, l'impression et l'export `.ics`.
+- **Notes** : « Quelle note me faut-il ? », un simulateur de moyenne et l'évolution d'une année à l'autre.
+- **Examens** : ceux des 12 prochaines semaines, avec la salle, la note à viser et les supports de la matière.
+- **Absences** et **Projets** : l'historique, les étapes, les équipes et les rendus à venir.
+- **Documents** : aperçu des PDF, des images, du texte, du code et du contenu des archives ZIP avant de télécharger.
+- **Annuaire**, **Actualités** et **Événements** de l'école.
+
+« Aller à… » (Ctrl K ou `/`) cherche parmi les pages, les cours, les rendus, les notes et les documents. Notes, absences et documents se consultent aussi pour les années passées. Le panel s'installe sur un téléphone comme une application.
+
+**Abonnement calendrier.** `/panel` donne un lien à coller dans Google Agenda ou sur un iPhone : les 12 prochaines semaines de cours et les rendus s'y mettent à jour seuls. Ce lien est personnel : qui l'a voit ton agenda. Tu peux le remplacer ou le supprimer à tout moment.
 
 ## Alertes en message privé
 
-Le bot passe toutes les 15 minutes, avec au plus une lecture de MyGES par heure et par personne, et une par jour pour qui a fermé ses MP. Une alerte qu'une panne de Discord empêche de remettre repart au passage suivant. Chacun règle ses alertes avec `/alertes` :
+Elles sont toutes actives après `/login`, sauf le programme du matin. `/alertes` les coupe une par une.
 
-- les nouvelles notes ;
-- les nouvelles absences ;
-- les rappels de projets, 24 h puis 2 h avant l'échéance, avec l'état du dépôt de son groupe, et une semaine avant pour qui n'a pas encore choisi son groupe ;
-- les rappels d'examens, une semaine avant puis la veille, avec l'heure et la salle ;
-- les changements d'agenda de la semaine à venir : cours annulé, déplacé, ajouté ou changement de salle ;
-- les nouveaux supports de cours, vérifiés une fois par jour après 18 h ;
-- les événements publiés par l'école, avec un rappel avant la fin des inscriptions, vérifiés eux aussi après 18 h ;
-- le programme du matin vers 7 h, désactivé par défaut.
+| Alerte | Quand |
+| --- | --- |
+| Nouvelles notes, nouvelles absences | Vérifiées toutes les heures |
+| Changements d'agenda de la semaine à venir | Vérifiés toutes les heures : cours annulé, déplacé, ajouté ou changé de salle |
+| Rendus de projets et de TP | 24 h puis 2 h avant, avec le nombre de fichiers déjà déposés par ton groupe |
+| Pas encore de groupe | Une semaine avant le rendu, si tu peux choisir ton équipe |
+| Examens | Une semaine avant, puis la veille, avec l'heure et la salle |
+| Nouveaux supports de cours | Une fois par jour, après 18 h |
+| Événements de l'école | Après 18 h, à la publication, puis avant la fin des inscriptions |
+| Programme du matin | Vers 7 h, désactivé par défaut |
 
-Le propriétaire du bot (`OWNER_IDS`) reçoit aussi un MP quand le bot a planté, quand MyGES est illisible pour tout le monde depuis 3 heures, ou quand la copie de secours du jour est impossible.
+Si tes messages privés sont fermés, le bot ne lit plus MyGES qu'une fois par jour pour toi.
 
-## Sécurité
+## Sur ton serveur Discord
 
-Pour accéder à MyGES, le bot garde les identifiants de chaque utilisateur sur la machine qui l'héberge. Ils sont chiffrés en AES-256-GCM avec une clé dérivée par scrypt, mais l'hébergeur détient cette clé. Ne te connecte donc qu'à une instance dont tu fais confiance à l'hébergeur. `/logout` supprime tes données, y compris dans les copies de secours que le bot garde trois jours sur la même machine. Si MyGES refuse ton mot de passe enregistré, le bot ne le réessaie qu'une fois par jour, et supprime tes données au bout de 30 jours de refus sans nouveau `/login`.
+`/config`, réservé aux administrateurs, règle quatre choses, propres à chaque serveur :
 
-## Installation
+- **Le tableau de bord** : un message à boutons (Se connecter, Agenda, Notes, Panel…) qui évite à tous de retenir les commandes. Chacun reçoit sa réponse en privé. Publie-le dans un salon où les membres ne peuvent pas écrire, pour qu'il reste visible.
+- **Le salon des alertes projets** : chaque nouveau projet MyGES y est annoncé.
+- **Le compte de référence** : celui dont les projets sont annoncés. Un administrateur ne peut désigner que le sien, après `/login`.
+- **Le salon des mises à jour** : les nouveautés du bot, à chaque nouvelle version.
 
-Il faut Node.js 22.18 ou plus.
+Le bot a besoin de trois droits dans ces salons : voir le salon, envoyer des messages, intégrer des liens. `/config` signale ceux qui manquent.
+
+## Tes données
+
+**Le bot garde ton identifiant et ton mot de passe MyGES sur la machine qui l'héberge.** Il en a besoin pour lire MyGES à ta place. Ils sont chiffrés (AES-256-GCM, clé dérivée par scrypt), mais l'hébergeur détient la clé. Ne te connecte donc qu'à une instance dont tu connais l'hébergeur et à qui tu fais confiance.
+
+- `/logout` supprime tes données, y compris dans les copies de secours que le bot garde trois jours sur la même machine.
+- Si MyGES refuse ton mot de passe enregistré, le bot ne le réessaie qu'une fois par jour. Après 30 jours de refus sans nouveau `/login`, il supprime tes données.
+- Le panel, lui, n'enregistre jamais ton mot de passe : il sert une fois à obtenir un jeton de MyGES. La case « Rester connecté » garde ce jeton, chiffré, jusqu'à son expiration (7 jours environ). « Mon profil » permet de déconnecter tes autres appareils.
+- Tes documents et les photos ne font que passer : ils ne sont pas enregistrés sur le serveur.
+
+## Héberger le bot
+
+Il faut Node.js 22.18 ou plus, et le token d'une [application Discord](https://discord.com/developers/applications).
 
 ```bash
+git clone https://github.com/Augaton/Bot-Myges.git
+cd Bot-Myges
 npm ci --ignore-scripts
 ```
 
-Crée un fichier `.env` à la racine du projet :
+Crée un fichier `.env` à la racine :
 
 ```env
 DISCORD_TOKEN=token_du_bot
-ENCRYPTION_KEY=au_moins_32_caracteres
+ENCRYPTION_KEY=au_moins_32_caracteres_aleatoires
 ```
 
-Lance ensuite le bot :
+Puis lance-le :
 
 ```bash
 npm start
 ```
 
-[DEPLOY.md](DEPLOY.md) détaille les variables d'environnement, le lancement avec systemd et les codes d'accès des campus.
+Le panel est facultatif et demande un certificat HTTPS, possible sur une simple adresse IP. [DEPLOY.md](DEPLOY.md) couvre toute la mise en service : application Discord, Pelican ou systemd, panel, mises à jour, copies de secours et dépannage.
 
-## Tests
+## Développer
+
+Écrit en TypeScript avec [discord.js](https://discord.js.org/) et [@napi-rs/canvas](https://github.com/Brooooooklyn/canvas) pour les images. Le panel n'emploie ni framework ni étape de construction.
 
 ```bash
-npm test
+npm test            # compilation et tests, sans token ni accès à MyGES
+npm run typecheck   # types seuls
+npm run dev         # recompile et relance à chaque modification
 ```
+
+`npm run dev` se connecte avec le token du `.env` : prends celui d'une application Discord de test, sinon deux bots répondront aux mêmes commandes.
+
+| Dossier | Contenu |
+| --- | --- |
+| `src/commands` | Une commande Discord par fichier |
+| `src/tasks` | Tâches de fond : alertes, annonces, abonnements d'agenda |
+| `src/core` | Données enregistrées, sessions, cache des lectures de MyGES |
+| `src/myges` | Client de l'API de MyGES |
+| `src/panel`, `assets/panel` | Serveur et interface du panel |
+| `src/utils` | Images, dates, formats, limites de fréquence |
+| `deploy` | Configuration nginx du panel |
+
+[AGENTS.md](AGENTS.md) donne les règles du code, pour un assistant comme pour un humain.
