@@ -1,3 +1,4 @@
+process.env.TZ = 'Europe/Paris'; // comme src/config.ts et src/panel/server.ts
 const test = require('node:test');
 const assert = require('node:assert');
 const { dist } = require('./helpers');
