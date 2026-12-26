@@ -240,6 +240,8 @@ sudo nginx -t && sudo systemctl reload nginx
 
 Garde le bloc `location /agenda/` tel quel : les liens d'abonnement contiennent un secret, que nginx ne doit pas écrire dans ses journaux.
 
+`access_log off` coupe le journal des visites, et la page de connexion l'annonce aux étudiants (« Ce qu'on retient, ou pas »). Si tu le rétablis, ou si tu te passes de ce fichier, corrige aussi ce texte dans `assets/panel/app.js`. Les erreurs restent dans `/var/log/nginx/error.log`, avec l'adresse IP et la page demandée.
+
 ### 4.4 Vérifier
 
 **Depuis une autre machine** :
@@ -273,7 +275,7 @@ sudo systemctl restart botmyges   # et panelmyges, s'il existe
 Ensuite :
 
 - si `deploy/nginx/panel.conf` a changé, reporte les changements à la main dans la copie du serveur, puis recharge nginx ;
-- au démarrage, le bot annonce la nouvelle version dans les salons de mise à jour, sauf pour un simple correctif (4.10.0 → 4.10.2). `/help` affiche la version en service.
+- au démarrage, le bot annonce la nouvelle version dans les salons de mise à jour, sauf pour un simple correctif (4.10.0 → 4.10.2). Si tu en as sauté plusieurs, un seul message les résume toutes. `/help` affiche la version en service.
 
 ## 6. Exploiter
 

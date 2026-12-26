@@ -13,7 +13,8 @@ export function isSilentPatch(previous: string | undefined, next: string): boole
 // --- ANNONCE DE MISE À JOUR ---
 // Au démarrage, pour chaque serveur ayant configuré un salon de MAJ (/config),
 // poste le changelog si BOT_VERSION a changé depuis la dernière annonce sur CE
-// serveur, puis mémorise la version annoncée (aucun ping).
+// serveur, avec un résumé des versions sautées, puis mémorise la version
+// annoncée (aucun ping).
 export async function announceUpdateIfNeeded(client: Client) {
     const data = loadData();
     const guildIds = Object.keys(data.guilds);
@@ -45,7 +46,7 @@ export async function announceUpdateIfNeeded(client: Client) {
 
         try {
             await channel.send({
-                embeds: [buildChangelogEmbed(client)],
+                embeds: [buildChangelogEmbed(client, cfg.lastAnnouncedVersion)],
                 allowedMentions: { parse: [] }, // aucun ping (@everyone/@here/rôles)
             });
             cfg.lastAnnouncedVersion = BOT_VERSION;

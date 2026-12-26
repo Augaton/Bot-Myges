@@ -49,6 +49,15 @@ test('reconnexion avec un autre compte MyGes : l\'historique des alertes repart 
     assert.strictEqual(store.loadData().alerts.u1.grades, false);
 });
 
+test('connexion réussie : la réponse dit que le mot de passe est gardé, et comment le supprimer', async () => {
+    mockFetch([accepted()]);
+    const reply = await submit('u-clair', 'f.six');
+    assert.match(reply, /garde ton identifiant et ton mot de passe, \*\*chiffrés\*\*/);
+    assert.match(reply, /hébergeur du bot a la clé/);
+    assert.match(reply, /`\/logout` les supprime/);
+    assert.ok(reply.length <= 2000, 'limite d\'un message Discord');
+});
+
 test('reconnexion avec un autre compte MyGes : le lien d\'abonnement d\'agenda est coupé', async () => {
     const { createFeed, feedSecret } = dist('tasks/agendaFeeds.js');
     mockFetch([accepted()]);

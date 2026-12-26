@@ -848,6 +848,9 @@ test('annuaire et profil : listes, recherche, e-mail d\'intervenant, export de l
 
     await page.go('profil');
     for (const expected of [/Inès Morel/, /ines@ecole\.test/, /3A/, /Promo 2026/, /ESGI/]) assert.match(page.text(), expected);
+    await page.button('Ce qu\'on retient, ou pas').click();
+    assert.match(page.root.querySelector('dialog').textContent, /Jamais retenu/, 'la même fenêtre qu\'à la connexion');
+    await page.root.querySelector('dialog').close();
 
     await page.go('agenda');
     await page.button('Télécharger le fichier .ics').click();
@@ -949,11 +952,101 @@ test('connexion : la case « Rester connecté » existe, décochée, et sa valeu
     assert.ok(box);
     assert.ok(!box.checked);
     assert.match(page.text(), /ordinateur partagé/);
-    assert.match(page.text(), /jeton chiffré/);
     box.checked = true;
     await page.signIn('coche', 'bon');
     assert.match(page.text(), /Bonjour Inès/);
     assert.match(page.lastCookie(), /Max-Age=\d+/);
+});
+
+test('connexion : première visite sans message, refus sous le champ, panne au-dessus du formulaire', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(console, 'error', () => {});
+    mygesMock();
+    const page = browser();
+    await page.settle();
+    assert.deepStrictEqual(page.alerts(), [], 'rien n\'a expiré : la personne arrive');
+
+    const banner = () => page.root.all((e) => e.className === 'login-banner')[0].textContent;
+    const fieldError = () => page.byId('password-error').textContent;
+    await page.signIn('i.morel', 'mauvais');
+    assert.match(fieldError(), /incorrect/);
+    assert.strictEqual(banner(), '');
+    assert.strictEqual(page.byId('password').getAttribute('aria-invalid'), 'true');
+
+    page.failNext(502, '<html></html>');
+    await page.signIn('i.morel', 'bon');
+    assert.match(banner(), /redémarre/);
+    assert.strictEqual(fieldError(), '');
+    assert.strictEqual(page.byId('password').getAttribute('aria-invalid'), null);
+    assert.strictEqual(page.byId('password').value, 'bon', 'rien ne dit qu\'il est faux : il reste');
+
+    page.failNext(429, '<html></html>'); // nginx freine, sans passer par le panel
+    await page.signIn('i.morel', 'bon');
+    assert.match(banner(), /Trop de tentatives/);
+});
+
+test('connexion : Verr. Maj est signalé sous le mot de passe', async () => {
+    const page = browser();
+    await page.settle();
+    const hint = () => page.root.all((e) => e.className === 'caps-lock small')[0].textContent;
+    const field = page.byId('password');
+    await field.fire('keyup', { getModifierState: (key) => key === 'CapsLock' });
+    assert.match(hint(), /Verr\. Maj/);
+    await field.fire('keyup', { getModifierState: () => false });
+    assert.strictEqual(hint(), '');
+    await field.fire('keydown'); // remplissage automatique : évènement sans getModifierState
+    assert.strictEqual(hint(), '');
+});
+
+test('déconnexion : l\'onglet ne garde pas le nom du dernier écran', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock();
+    const page = browser();
+    await page.settle();
+    await page.signIn('titre', 'bon');
+    await page.go('notes');
+    assert.match(page.context.document.title, /^Notes/);
+    await page.button('Déconnexion').click();
+    await page.settle();
+    assert.strictEqual(page.context.document.title, 'Connexion | Panel étudiant');
+});
+
+test('connexion : le mot de passe s\'affiche à la demande, et se masque avant l\'envoi', async (t) => {
+    t.mock.method(console, 'log', () => {});
+    mygesMock();
+    const page = browser();
+    await page.settle();
+    const type = () => page.byId('password').getAttribute('type');
+    assert.strictEqual(type(), 'password');
+    await page.button('Afficher').click();
+    assert.strictEqual(type(), 'text');
+    assert.strictEqual(page.button('Masquer').getAttribute('aria-label'), 'Masquer le mot de passe');
+    await page.signIn('i.morel', 'mauvais');
+    assert.strictEqual(type(), 'password');
+});
+
+test('connexion : « Ce qu\'on retient, ou pas » dit les durées que le code applique', async () => {
+    const page = browser();
+    await page.settle();
+    await page.button('Ce qu\'on retient, ou pas').click();
+    const shown = page.root.querySelector('dialog').textContent;
+
+    // Une promesse faite aux étudiants : qui change l'une de ces durées corrige aussi le texte.
+    const read = (...file) => fs.readFileSync(path.join(__dirname, '..', ...file), 'utf-8');
+    const promises = [
+        [/30 min d'inactivité/, read('src', 'panel', 'sessions.ts'), /IDLE_MS = 30 \* 60_000;/],
+        [/12 h au plus/, read('src', 'panel', 'sessions.ts'), /MAX_AGE_MS = 12 \* 3_600_000;/],
+        [/empreinte de ton compte est alors gardée 30 jours/, read('src', 'panel', 'sessions.ts'), /MAX_REMEMBERED_MS = 30 \* 86_400_000;/],
+        [/15 min/, read('src', 'panel', 'app.ts'), /WINDOW_MS = 15 \* 60_000;/],
+        [/1 h au plus/, read('src', 'core', 'mygesData.ts'), /archive: 60 \* 60_000,/],
+        [/14 jours/, read('index.js'), /LOG_DAYS = 14;/],
+        [/ne note pas tes visites/, read('deploy', 'nginx', 'panel.conf'), /^ {4}access_log off;$/m],
+    ];
+    for (const [text, code, applied] of promises) {
+        assert.match(shown, text);
+        assert.match(code, applied);
+    }
+    assert.match(shown, /l'hébergeur a la clé/, 'le bot garde le mot de passe : la fenêtre ne le cache pas');
 });
 
 test('accueil : cours suivants, événements et actualités', async (t) => {

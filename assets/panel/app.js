@@ -70,6 +70,7 @@ const ICONS = {
   search: 'M11 19a8 8 0 100-16 8 8 0 000 16M21 21l-4.3-4.3',
   logout: 'M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9',
   alert: 'M12 3l10 18H2zM12 10v5M12 18h.01',
+  info: 'M12 21a9 9 0 100-18 9 9 0 000 18M12 11v5M12 8h.01',
 };
 
 /** Comme h(), pour un dessin SVG : construit nœud par nœud, sans style en ligne, que le CSP interdit. */
@@ -89,6 +90,12 @@ class ApiError extends Error {
   }
 }
 
+/** Message d'une réponse sans JSON : elle vient de nginx, pas du panel. */
+function proxyMessage(status) {
+  if (status === 429) return 'Trop de tentatives. Réessaie dans une minute.';
+  return status >= 502 ? 'Le panel redémarre. Réessaie dans un instant.' : 'Une erreur est survenue.';
+}
+
 async function api(path, options) {
   let res;
   try {
@@ -99,10 +106,11 @@ async function api(path, options) {
   if (res.ok && !res.headers.get('content-type')?.includes('json')) return res;
   const body = await res.json().catch(() => null);
   if (res.status === 401 && path !== '/api/login') {
-    showLogin('Ta session a expiré. Reconnecte-toi.');
+    // Aucun écran ouvert : c'est une première visite, rien n'a expiré.
+    showLogin(main ? 'Ta session a expiré. Reconnecte-toi.' : '');
     throw new ApiError(401, '');
   }
-  if (!res.ok) throw new ApiError(res.status, body?.error ?? (res.status >= 502 ? 'Le panel redémarre. Réessaie dans un instant.' : 'Une erreur est survenue.'));
+  if (!res.ok) throw new ApiError(res.status, body?.error ?? proxyMessage(res.status));
   return body;
 }
 
@@ -162,12 +170,99 @@ async function downloadFile(path, fileName, button, zone, status = button) {
 
 // --- Connexion ---
 
-function showLogin(message = '') {
+/**
+ * Semaine type dessinée à côté du formulaire : un motif fixe, sans donnée d'un compte. Seule
+ * la colonne du jour s'éclaire. Pour chaque jour : début et fin des cours, en heures.
+ */
+const LOGIN_WEEK = [
+  ['L', [9.75, 13], [14, 17.25]],
+  ['M', [8, 11.25], [11.5, 13], [15.75, 19]],
+  ['M', [8, 9.5], [14, 15.5], [15.75, 19]],
+  ['J', [8, 9.5], [9.75, 13], [14, 17.25]],
+  ['V', [9.75, 11.25], [11.5, 13], [14, 17.25]],
+];
+
+function loginWeek() {
+  const y = (hour) => 48 + 56 * (hour - 8);
+  const today = new Date(`${isoFormat.format(Date.now())}T12:00:00Z`).getUTCDay() - 1; // lundi : 0
+  return svg('svg', { viewBox: '0 0 600 640', preserveAspectRatio: 'xMinYMin slice', 'aria-hidden': 'true' },
+    svg('path', { d: Array.from({ length: 11 }, (_, i) => `M0 ${y(8 + i)}H600`).join('') }),
+    ...LOGIN_WEEK.flatMap(([letter, ...courses], i) => {
+      const x = i * 123;
+      const lit = i === today;
+      return [
+        ...(lit ? [svg('rect', { x: x - 7, y: -8, width: 122, height: 660, rx: 6, 'fill-opacity': 0.1 })] : []),
+        svg('text', { x: x + 2, y: 28, ...(lit ? { class: 'today' } : {}) }, letter),
+        ...courses.map(([from, to], n) => svg('rect', {
+          x, y: y(from) + 1, width: 108, height: 56 * (to - from) - 2, rx: 6,
+          'fill-opacity': lit ? (n === 1 ? 1 : 0.3) : (n === 1 ? 0.26 : 0.16),
+        })),
+      ];
+    }));
+}
+
+// Ce que la fenêtre « Ce qu'on retient, ou pas » promet aux étudiants. À tenir à jour avec
+// panel/sessions.ts (durées, contenu d'une session), core/mygesData.ts (cache), index.js
+// (journaux), deploy/nginx/panel.conf et commands/logout.ts. [donnée, combien de temps, détail]
+const NEVER_KEPT = [
+  ['Ton mot de passe', '', 'Il part une seule fois vers MyGES pour vérifier ton compte, puis il est oublié.'],
+  ['Tes documents et les photos', '', 'Ils ne font que passer : rien n\'est écrit sur le serveur.'],
+  ['Publicité et mesure d\'audience', '', 'Il n\'y en a pas. Un seul cookie, celui de ta session.'],
+];
+const KEPT_A_WHILE = [
+  ['Tes essais de connexion', '15 min', 'Ton identifiant et ton réseau, en mémoire, pour bloquer les essais en rafale.'],
+  ['Tes notes, absences et cours', '1 h au plus', 'Lus sur MyGES et gardés en mémoire, pour ne pas les redemander à chaque page.'],
+  ['Ta session', '30 min d\'inactivité', 'Ton nom, ton identifiant, ton numéro MyGES et un jeton d\'accès, en mémoire. 12 h au plus.'],
+  ['« Rester connecté »', '7 jours environ', 'Si tu coches la case, ta session est aussi écrite sur le serveur, chiffrée. La clé est dans ton cookie : sans lui, le fichier est illisible.'],
+  ['Le journal du panel', '14 jours', 'Connexion réussie ou refusée, sans nom ni identifiant.'],
+  ['Ton adresse IP', 'En cas d\'erreur', 'Le serveur web ne note pas tes visites. Si une demande échoue, il écrit ton adresse et la page demandée dans son journal d\'erreurs.'],
+];
+const KEPT_BY_BOT = [
+  ['Ton identifiant et ton mot de passe', 'Jusqu\'à /logout', 'Le bot, lui, les garde si tu as fait /login : il lit MyGES à ta place. Ils sont chiffrés, mais l\'hébergeur a la clé. Il retient aussi ce que ses alertes t\'ont déjà signalé.'],
+];
+
+function showRetention() {
+  const group = (title, rows) => h('section', { class: 'stack kept-group' }, h('h3', {}, title),
+    h('dl', { class: 'rows kept' }, rows.map(([name, duration, detail]) => h('div', {},
+      h('dt', {}, name),
+      duration && h('dd', { class: 'kept-time' }, duration),
+      h('dd', { class: 'muted' }, detail)))));
+  showDialog('Ce qu\'on retient, ou pas',
+    group('Jamais retenu', NEVER_KEPT),
+    group('Retenu un moment', KEPT_A_WHILE),
+    group('Et le bot Discord ?', KEPT_BY_BOT),
+    h('section', { class: 'stack kept-group' }, h('h3', {}, 'Tout effacer'),
+      h('p', { class: 'muted small' }, '« Déconnexion » efface ta session du serveur tout de suite. « Mon profil » ferme aussi celles de tes autres appareils : une empreinte de ton compte est alors gardée 30 jours. Sur Discord, /logout supprime ce que le bot a retenu.')));
+}
+
+/** `failed` : le message dit une panne ou un refus, pas une simple information. */
+function showLogin(message = '', failed = false) {
+  document.title = 'Connexion | Panel étudiant';
   clearCache();
   setSchoolYear('');
-  const error = h('p', { class: 'field-error', role: 'alert', hidden: !message }, message);
+  // Deux places pour un message : sous le champ si c'est la saisie, au-dessus du formulaire
+  // sinon. Vides, elles ne prennent pas de place.
+  const banner = h('div', { class: 'login-banner', role: 'alert' });
+  const error = h('p', { class: 'field-error', id: 'password-error', role: 'alert' });
+  const announce = (text, danger) => banner.replaceChildren(
+    ...(text ? [h('p', { class: danger ? 'failed' : 'info' }, icon(danger ? 'alert' : 'info'), h('span', {}, text))] : []));
+  announce(message, failed);
+
   const username = h('input', { id: 'username', name: 'username', autocomplete: 'username', autocapitalize: 'none', spellcheck: 'false', required: true, maxlength: 100 });
-  const password = h('input', { id: 'password', name: 'password', type: 'password', autocomplete: 'current-password', required: true, maxlength: 200 });
+  const caps = h('p', { class: 'caps-lock small', role: 'status' });
+  // Le remplissage automatique envoie des évènements clavier sans getModifierState.
+  const checkCaps = (e) => { caps.textContent = e.getModifierState?.('CapsLock') ? 'Verr. Maj est activé.' : ''; };
+  const password = h('input', {
+    id: 'password', name: 'password', type: 'password', autocomplete: 'current-password', required: true, maxlength: 200,
+    onkeydown: checkCaps, onkeyup: checkCaps, onblur: () => { caps.textContent = ''; },
+  });
+  const reveal = h('button', { type: 'button', onclick: () => showPassword(password.getAttribute('type') === 'password') });
+  const showPassword = (visible) => {
+    password.setAttribute('type', visible ? 'text' : 'password');
+    reveal.textContent = visible ? 'Masquer' : 'Afficher';
+    reveal.setAttribute('aria-label', `${visible ? 'Masquer' : 'Afficher'} le mot de passe`);
+  };
+  showPassword(false);
   const remember = h('input', { id: 'remember', name: 'remember', type: 'checkbox' });
   const submit = h('button', { type: 'submit', class: 'primary' }, 'Se connecter');
 
@@ -176,32 +271,54 @@ function showLogin(message = '') {
       event.preventDefault();
       submit.disabled = true;
       submit.textContent = 'Connexion…';
-      error.hidden = true;
+      announce('');
+      error.replaceChildren();
+      password.removeAttribute('aria-invalid');
+      password.removeAttribute('aria-describedby');
+      // Masqué avant l'envoi : le navigateur ne le retient pas comme un texte ordinaire.
+      showPassword(false);
       try {
         const { name } = await post('/api/login', { username: username.value, password: password.value, remember: remember.checked === true });
         password.value = '';
         showShell(name);
       } catch (e) {
-        error.textContent = e.message;
-        error.hidden = false;
-        password.value = '';
-        password.focus();
         submit.disabled = false;
         submit.textContent = 'Se connecter';
+        if (e.status === 401 || e.status === 400) {
+          error.replaceChildren(icon('alert'), h('span', {}, e.message));
+          password.setAttribute('aria-invalid', 'true');
+          password.setAttribute('aria-describedby', 'password-error');
+          password.value = '';
+          password.focus();
+        } else {
+          // Rien ne dit que le mot de passe est faux : il reste, et Entrée suffit pour réessayer.
+          announce(e.message, true);
+          submit.focus();
+        }
       }
     },
   },
   h('div', {}, h('label', { for: 'username' }, 'Identifiant MyGES'), username),
-  h('div', {}, h('label', { for: 'password' }, 'Mot de passe'), password, error),
+  h('div', {}, h('label', { for: 'password' }, 'Mot de passe'), h('div', { class: 'password' }, password, reveal), caps, error),
   h('div', {},
     h('label', { class: 'check', for: 'remember' }, remember, h('span', {}, 'Rester connecté sur cet appareil')),
-    h('p', { class: 'muted small' }, 'À éviter sur un ordinateur partagé.')),
+    h('p', { class: 'muted small check-hint' }, 'À éviter sur un ordinateur partagé.')),
   submit);
 
-  root.replaceChildren(h('div', { class: 'login' }, h('div', { class: 'login-box' },
-    h('div', {}, h('h1', {}, 'Panel étudiant'), h('p', { class: 'muted' }, 'Ton agenda, tes notes et tes documents au même endroit.')),
-    form,
-    h('p', { class: 'notice' }, 'Service non officiel, sans lien avec MyGES ni le Réseau GES. Ton mot de passe sert une seule fois à vérifier ton compte auprès de MyGES : il n\'est jamais enregistré. Si tu restes connecté, seul un jeton chiffré est gardé sur le serveur, jusqu\'à son expiration.'))));
+  root.replaceChildren(h('div', { class: 'login' },
+    h('div', { class: 'login-side' },
+      h('div', { class: 'login-brand' }, h('span', { 'aria-hidden': 'true' }, 'P'), h('h1', {}, 'Panel étudiant')),
+      h('p', { class: 'login-pitch' }, 'Ton agenda, tes notes et tes documents au même endroit.'),
+      h('div', { class: 'login-week' }, loginWeek())),
+    h('main', { class: 'login-pane' }, h('div', { class: 'login-box' },
+      h('div', {}, h('h2', {}, 'Connexion'), h('p', { class: 'muted' }, 'Avec ton compte MyGES.')),
+      banner,
+      form,
+      h('p', { class: 'login-bot small' }, h('strong', {}, 'Déjà connecté au bot ?'), ' Tape ', h('code', {}, '/panel'), ' sur Discord : son bouton « Ouvrir le panel » te connecte sans mot de passe.'),
+      h('div', { class: 'notice' },
+        h('p', {}, 'Service non officiel, sans lien avec MyGES ni le Réseau GES.'),
+        h('p', {}, 'Ton mot de passe sert une seule fois à vérifier ton compte auprès de MyGES : il n\'est jamais enregistré.'),
+        h('button', { type: 'button', onclick: showRetention }, 'Ce qu\'on retient, ou pas'))))));
   username.focus();
 }
 
@@ -1933,7 +2050,7 @@ function devicesSection() {
       },
     ),
   }, 'Déconnecter mes autres appareils');
-  return section('Appareils', h('p', { class: 'muted small' }, 'Un téléphone perdu, un ordinateur prêté : ferme d\'ici les sessions ouvertes ailleurs.'), h('div', { class: 'toolbar' }, button), done);
+  return section('Appareils', h('p', { class: 'muted small' }, 'Un téléphone perdu, un ordinateur prêté : ferme d\'ici les sessions ouvertes ailleurs.'), h('div', { class: 'toolbar' }, button, h('button', { type: 'button', onclick: showRetention }, 'Ce qu\'on retient, ou pas')), done);
 }
 
 async function newsView() {
@@ -2493,5 +2610,6 @@ const opening = ticket
   ? post('/api/connexion', { ticket }).catch((e) => api('/api/session').catch(() => { throw e; }))
   : api('/api/session');
 opening.then(({ name }) => showShell(name), (e) => {
-  if (e.status !== 401) showLogin(e.message);
+  // 400 : lien de Discord déjà servi ou périmé. Le reste est une panne ou un refus.
+  if (e.status !== 401) showLogin(e.message, e.status !== 400);
 });

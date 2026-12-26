@@ -626,9 +626,12 @@ test('annonce de mise à jour : une version corrective n\'est pas annoncée, une
     };
     store.saveData(data);
     const posted = [];
-    const client = { user: null, channels: { fetch: async (id) => ({ isSendable: () => true, send: async () => posted.push(id) }) } };
+    const messages = {};
+    const send = (id) => async (message) => { posted.push(id); messages[id] = message; };
+    const client = { user: null, channels: { fetch: async (id) => ({ isSendable: () => true, send: send(id) }) } };
     await announceUpdateIfNeeded(client);
     assert.deepStrictEqual(posted, BOT_VERSION === ANNOUNCED_PATCH ? ['salon-a', 'salon-b'] : ['salon-b']);
+    assert.match(JSON.stringify(messages['salon-b'].embeds[0].toJSON()), /⏪/, 'les versions sautées sont résumées');
     await announceUpdateIfNeeded(client);
     assert.strictEqual(new Set(posted).size, posted.length, 'jamais deux fois la même annonce');
     const after = store.loadData().guilds;

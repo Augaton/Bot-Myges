@@ -64,6 +64,7 @@ Ils ne se parlent que par des fichiers chiffrés : `panel_feeds/` (`utils/feedSe
 - Dans `app.js`, tout texte passe par `h()`, jamais par `innerHTML`.
 - La CSP interdit styles et scripts en ligne : une valeur dynamique passe par `withVars()`.
 - Couleurs et rayons viennent des jetons de `:root`, dans les deux thèmes. `test/panel-style.test.js` le vérifie, contrastes compris.
+- La fenêtre « Ce qu'on retient, ou pas » de la connexion est une promesse aux étudiants. Changer ce que le panel, nginx ou le bot garde, ou pour combien de temps, oblige à corriger son texte dans `app.js`.
 - Les tests simulent un DOM et ne voient pas le rendu. N'annonce pas un écran comme fini sans qu'un humain l'ait regardé.
 
 ## Conventions
@@ -77,6 +78,6 @@ Ils ne se parlent que par des fichiers chiffrés : `panel_feeds/` (`utils/feedSe
 ## Versions
 
 - Le numéro vit dans `package.json` et son verrou : `npm version X.Y.Z --no-git-tag-version`.
-- **Changer X ou Y publie `utils/changelog.ts` sur tous les serveurs au prochain démarrage** : réécris ce texte avant. Un correctif (Z) n'est pas annoncé, sauf s'il est nommé dans `ANNOUNCED_PATCH`.
+- **Changer X ou Y publie `utils/changelog.ts` sur tous les serveurs au prochain démarrage** : réécris ce texte avant, et résume l'ancien en tête de `PAST_RELEASES` : un serveur qui saute des versions en reçoit la compilation. Un correctif (Z) n'est pas annoncé, sauf s'il est nommé dans `ANNOUNCED_PATCH`.
 - Le changelog et `/help` s'adressent aux étudiants : rien sur les outils du propriétaire (`/serveurs`, MP de surveillance).
 - Commit : titre `VX.Y.Z`, ligne vide, corps court en français. Aucune ligne d'attribution à un outil. Ne commite et ne pousse que sur demande.

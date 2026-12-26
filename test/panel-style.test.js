@@ -33,6 +33,7 @@ const PAIRS = [
     ['on-accent', 'accent', 4.5],
     ['danger', 'surface', 4.5], ['danger', 'danger-soft', 4.5], ['danger', 'accent-soft', 4.5],
     ['ok', 'surface', 4.5],
+    ['on-ground', 'ground', 4.5], ['on-block', 'block', 4.5], // page de connexion
     ['surface', 'danger', 4.5], // le badge « Examen » de l'agenda
     ['field', 'surface', 3], ['field', 'bg', 3], // bordure d'un champ
     ['accent', 'line-strong', 3], ['danger', 'line-strong', 3], // remplissage d'une barre sur sa piste

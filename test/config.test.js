@@ -40,6 +40,38 @@ test('annonce : le lien du panel n\'y figure que s\'il est renseigné, et seulem
     for (const field of buildChangelogEmbed({ user: null }).toJSON().fields) assert.ok(field.value.length <= 1024, field.name);
 });
 
+test('annonce : les versions sautées sont résumées, de la plus récente à la plus ancienne', () => {
+    const { buildChangelogEmbed, PAST_RELEASES } = dist('utils/changelog.js');
+    const { BOT_VERSION } = dist('config.js');
+    const announce = (since) => buildChangelogEmbed({ user: null }, since).toJSON();
+    const recap = (since) => announce(since).fields.filter((f) => f.name.startsWith('⏪')).map((f) => f.name.split(' ')[1]);
+
+    const versions = PAST_RELEASES.map((r) => r.version);
+    const oldest = versions.at(-1);
+    assert.deepStrictEqual(recap('v0.0.0'), versions);
+    assert.ok(recap('v4.9.0').includes(versions[0]), 'v4.10 compte comme plus récente que v4.9');
+    assert.deepStrictEqual(recap(oldest), versions.slice(0, -1), 'la version déjà annoncée n\'est pas répétée');
+    assert.ok(announce(oldest).description.includes(`de la ${oldest} à la ${BOT_VERSION}`));
+    assert.match(announce(oldest).fields.at(-1).name, /Bon à savoir/);
+    assert.deepStrictEqual(recap(PAST_RELEASES[0].version), [], 'rien de sauté : l\'annonce habituelle');
+    assert.doesNotMatch(announce(PAST_RELEASES[0].version).description, /sautées/);
+    assert.deepStrictEqual(recap(undefined), [], 'nouveau serveur, ou /help : pas d\'historique');
+
+    // Oublier de résumer l'annonce précédente laisserait un trou dans la compilation.
+    const [major, minor] = BOT_VERSION.slice(1).split('.').map(Number);
+    if (minor > 0) assert.ok(PAST_RELEASES[0].version.startsWith(`v${major}.${minor - 1}.`), 'résume la version précédente dans PAST_RELEASES');
+});
+
+test('annonce : la compilation la plus longue tient dans les limites de Discord', () => {
+    const { embedLength } = require('discord.js');
+    const { buildChangelogEmbed } = dist('utils/changelog.js');
+    const embed = buildChangelogEmbed({ user: null }, 'v0.0.0').toJSON();
+    // Si ça échoue, retire les plus anciennes versions de PAST_RELEASES. 200 : la place du lien du panel.
+    assert.ok(embedLength(embed) <= 6000 - 200, `${embedLength(embed)} caractères`);
+    assert.ok(embed.fields.length <= 25);
+    for (const field of embed.fields) assert.ok(field.value.length <= 1024, field.name);
+});
+
 test('rappel au démarrage : panel lancé sans adresse publique en https', () => {
     const { panelLinkHint } = dist('config.js');
     const saved = { port: process.env.PANEL_PORT, url: process.env.PANEL_PUBLIC_URL };
